@@ -9,6 +9,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -21,6 +22,9 @@ import java.util.UUID;
                 @Index(name = "idx_bookings_customer_id", columnList = "customer_id"),
                 @Index(name = "idx_bookings_provider_id", columnList = "provider_id"),
                 @Index(name = "idx_bookings_repair_request_id", columnList = "repair_request_id")
+        },
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_bookings_quotation_id", columnNames = "quotation_id")
         }
 )
 public class Booking {
