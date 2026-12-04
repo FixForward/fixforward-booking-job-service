@@ -3,6 +3,8 @@ package com.fixforward.bookingjob.booking;
 import com.fixforward.bookingjob.repairjob.RepairJob;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import com.fixforward.bookingjob.repairjob.RepairJobStatus;
+import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
+import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,13 +20,16 @@ public class BookingService {
 
     private final BookingRepository bookingRepository;
     private final RepairJobRepository repairJobRepository;
+    private final RepairJobStatusHistoryRepository statusHistoryRepository;
 
     public BookingService(
             BookingRepository bookingRepository,
-            RepairJobRepository repairJobRepository
+            RepairJobRepository repairJobRepository,
+            RepairJobStatusHistoryRepository statusHistoryRepository
     ) {
         this.bookingRepository = bookingRepository;
         this.repairJobRepository = repairJobRepository;
+        this.statusHistoryRepository = statusHistoryRepository;
     }
 
     @Transactional
@@ -48,7 +53,12 @@ public class BookingService {
         RepairJob repairJob = new RepairJob();
         repairJob.setBooking(savedBooking);
         repairJob.setStatus(RepairJobStatus.BOOKING_CONFIRMED.name());
-        repairJobRepository.saveAndFlush(repairJob);
+        RepairJob savedRepairJob = repairJobRepository.saveAndFlush(repairJob);
+        statusHistoryRepository.saveAndFlush(new RepairJobStatusHistory(
+                savedRepairJob,
+                null,
+                RepairJobStatus.BOOKING_CONFIRMED.name()
+        ));
 
         return savedBooking;
     }
