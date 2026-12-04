@@ -21,7 +21,7 @@ This strict linear graph is an implementation decision based on the brief's exam
 
 ## Lifecycle initialization
 
-Creating a Booking now creates its associated RepairJob in the same database transaction. The initial RepairJob status is `BOOKING_CONFIRMED`, following the first value in the project brief's progress example. This ensures every newly created booking has a job whose lifecycle can be advanced.
+Creating a Booking now creates its associated RepairJob in the same database transaction. The initial RepairJob status is `BOOKING_CONFIRMED`, following the first value in the project brief's progress example. Flyway migration V5 backfills a RepairJob for any pre-existing Booking that does not yet have one. This ensures existing and newly created bookings have a job whose lifecycle can be advanced.
 
 Booking.status remains a separate booking field. R6.8 changes RepairJob.status only.
 
@@ -57,6 +57,7 @@ Technician assignment and status advancement are deliberately separate operation
 - `RepairJobService.java`: transition validation and persistence.
 - `RepairJobController.java`: status endpoint.
 - Updated `BookingService.java`: creates the initial RepairJob atomically with a Booking.
+- `V5__backfill_repair_jobs_for_existing_bookings.sql`: backfills missing lifecycle records for bookings already in the database; no table shape change is required.
 - Expanded `BookingJobServiceApplicationTests.java`.
 - Updated README.
 
