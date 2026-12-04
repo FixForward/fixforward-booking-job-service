@@ -3,8 +3,8 @@ package com.fixforward.bookingjob.repairjob;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
+import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -23,8 +23,8 @@ import java.util.UUID;
 public class RepairJobStatusHistory {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "repair_job_id", nullable = false)
@@ -59,7 +59,7 @@ public class RepairJobStatusHistory {
         }
     }
 
-    public UUID getId() {
+    public Long getId() {
         return id;
     }
 
