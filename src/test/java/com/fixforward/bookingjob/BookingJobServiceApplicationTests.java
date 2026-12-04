@@ -59,9 +59,7 @@ class BookingJobServiceApplicationTests {
         booking.setStatus("TEST_BOOKING_STATUS");
         Booking savedBooking = bookingRepository.saveAndFlush(booking);
 
-        RepairJob repairJob = new RepairJob();
-        repairJob.setBooking(savedBooking);
-        repairJob.setStatus("TEST_JOB_STATUS");
+        RepairJob repairJob = RepairJob.create(savedBooking, "TEST_JOB_STATUS");
 
         RepairJob savedJob = repairJobRepository.saveAndFlush(repairJob);
 
