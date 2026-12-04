@@ -113,3 +113,25 @@ A `RepairJob` represents the execution lifecycle associated with a Booking. It h
 The entity stores a required status string and creation/update timestamps. The project brief supplies example repair-progress statuses, but explicitly requires final transitions to be enforced by backend business rules. R6.4 does not choose an initial RepairJob status or implement status transitions; those rules belong to R6.8.
 
 Inspection findings, required parts, repair actions, completion reports, costs and warranty details are deferred to the inspection and completion tasks; they are not flattened into the RepairJob row.
+
+
+## Appointment scheduling API (R6.6)
+
+Schedule or update the appointment for an existing booking:
+
+`PUT /api/v1/bookings/{bookingId}/appointment`
+
+Request body:
+
+```json
+{
+  "appointmentDate": "YYYY-MM-DD",
+  "timeSlot": "10:00-12:00"
+}
+```
+
+Both fields are required. The appointment date must be today or a future date; a past date or blank time-slot label returns HTTP `400 Bad Request`. A booking ID that does not exist returns HTTP `404 Not Found`. A successful update returns HTTP `200 OK` with the booking ID, scheduled date, time-slot label, current booking status and update timestamp.
+
+The time slot is stored as a caller-provided label (maximum 100 characters). No canonical slot format, provider operating hours, availability calendar, or capacity rules are defined in the current project contract, so this task does not invent those rules. Repeating the PUT request updates the appointment details on the same booking.
+
+Scheduling does not change the booking status and does not assign a technician. Technician assignment remains R6.7; booking/job lifecycle transitions remain R6.8.
