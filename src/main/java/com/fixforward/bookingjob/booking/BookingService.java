@@ -50,9 +50,10 @@ public class BookingService {
 
         Booking savedBooking = bookingRepository.saveAndFlush(booking);
 
-        RepairJob repairJob = new RepairJob();
-        repairJob.setBooking(savedBooking);
-        repairJob.setStatus(RepairJobStatus.BOOKING_CONFIRMED.name());
+        RepairJob repairJob = RepairJob.create(
+                savedBooking,
+                RepairJobStatus.BOOKING_CONFIRMED.name()
+        );
         RepairJob savedRepairJob = repairJobRepository.saveAndFlush(repairJob);
         statusHistoryRepository.saveAndFlush(new RepairJobStatusHistory(
                 savedRepairJob,
