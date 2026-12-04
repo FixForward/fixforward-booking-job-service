@@ -162,7 +162,7 @@ Technician assignment does not change booking status. Job status management rema
 
 ## Repair job status management API (R6.8)
 
-A RepairJob is created in the same database transaction as its Booking. Its initial status is `BOOKING_CONFIRMED`.
+A RepairJob is created in the same database transaction as its Booking. Its initial status is `BOOKING_CONFIRMED`. Flyway migration V5 also backfills a RepairJob for any pre-existing Booking that does not yet have one.
 
 Advance the status with:
 
