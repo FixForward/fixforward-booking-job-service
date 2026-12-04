@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 public interface RepairJobStatusHistoryRepository
-        extends JpaRepository<RepairJobStatusHistory, UUID> {
+        extends JpaRepository<RepairJobStatusHistory, Long> {
 
     List<RepairJobStatusHistory> findByRepairJobIdOrderByIdAsc(UUID repairJobId);
 }
