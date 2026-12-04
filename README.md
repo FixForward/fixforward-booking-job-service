@@ -243,3 +243,28 @@ Retrieve inspection records with:
 The response is an array ordered by record insertion ID. Multiple inspection records are supported so that a later inspection can be recorded without overwriting an earlier technician's findings. This cardinality is an implementation choice because the project brief does not specify whether a job may have one or multiple inspections.
 
 Inspection records are technician-authored inputs. AI-assisted diagnosis and report generation may support the technician, but this endpoint does not generate or approve diagnoses. Human confirmation remains important, as stated in the project brief.
+
+
+## Repair job status events (R6.11)
+
+The service publishes the shared FixForward event `RepairJobStatusChanged` v1 whenever a valid repair-job status transition is committed.
+
+| Setting | Value |
+|---|---|
+| Exchange | `fixforward.events` (durable topic) |
+| Routing key | `repair-job.status-changed.v1` |
+| Content type | `application/json` |
+| Event type | `RepairJobStatusChanged` |
+| Schema version | `1` |
+
+The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `previousStatus` and `newStatus`. The event ID is unique and is also used as the AMQP message ID so consumers can deduplicate redeliveries.
+
+### Transactional outbox
+
+The status update, status-history row and outbox event are persisted in the same database transaction. This prevents a committed status transition from being separated from its event record by an application crash. Flyway V8 creates the `outbox_events` table.
+
+A scheduled relay polls unpublished rows and publishes persistent JSON messages to the shared topic exchange. A failed send leaves the row pending, records the attempt and error, and retries it on a later poll. The relay processes at most 100 events per poll. If the process stops after the broker accepts a message but before the row is marked published, the event can be delivered again; consumers must therefore be idempotent and deduplicate by `eventId`.
+
+The relay interval is configurable with `OUTBOX_POLL_DELAY_MS` (default: 1000 ms). RabbitMQ connection settings use `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD`. The service declares the shared durable topic exchange; consuming services own their queues and bindings.
+
+This service does not create a Notification Service queue or perform notification delivery. That is covered by the later Notification Service integration task.
