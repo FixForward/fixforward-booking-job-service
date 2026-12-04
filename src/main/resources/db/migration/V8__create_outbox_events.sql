@@ -13,5 +13,4 @@ CREATE TABLE outbox_events (
 );
 
 CREATE INDEX idx_outbox_events_unpublished
-    ON outbox_events (occurred_at, event_id)
-    WHERE published_at IS NULL;
+    ON outbox_events (published_at, occurred_at, event_id);
