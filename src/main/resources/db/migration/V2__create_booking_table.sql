@@ -12,7 +12,7 @@ CREATE TABLE bookings (
     technician_id UUID,
     appointment_date DATE,
     time_slot VARCHAR(100),
-    status VARCHAR(50) NOT NULL DEFAULT 'BOOKING_CONFIRMED',
+    status VARCHAR(50) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
