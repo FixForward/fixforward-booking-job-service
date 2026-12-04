@@ -619,8 +619,10 @@ class BookingJobServiceApplicationTests {
                 .andExpect(jsonPath("$.inspectedAt").exists());
 
         var records = inspectionRecordRepository.findByRepairJobIdOrderByIdAsc(repairJobId);
-        UUID assignedTechnicianId = repairJobRepository.findById(repairJobId).orElseThrow()
-                .getBooking().getTechnicianId();
+        UUID bookingId = repairJobRepository.findById(repairJobId).orElseThrow()
+                .getBooking().getId();
+        UUID assignedTechnicianId = bookingRepository.findById(bookingId).orElseThrow()
+                .getTechnicianId();
         assertThat(records).hasSize(1);
         assertThat(records.get(0).getTechnicianId()).isEqualTo(assignedTechnicianId);
         assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
