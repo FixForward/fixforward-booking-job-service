@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record RepairJobStatusHistoryResponse(
-        UUID id,
+        Long id,
         UUID repairJobId,
         String previousStatus,
         String newStatus,
