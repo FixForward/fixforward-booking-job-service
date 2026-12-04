@@ -41,12 +41,6 @@
             <artifactId>spring-boot-starter-rabbitmq</artifactId>
         </dependency>
 
-        <!-- R6.11: serialize transactional outbox event payloads as JSON. -->
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-        </dependency>
-
         <!-- R6.3: JPA persistence for the Booking domain model. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
