@@ -58,4 +58,16 @@ public class BookingService {
 
         return bookingRepository.saveAndFlush(booking);
     }
+
+    @Transactional
+    public Booking assignTechnician(UUID bookingId, TechnicianAssignmentRequest request) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Booking not found"
+                ));
+
+        booking.setTechnicianId(request.technicianId());
+        return bookingRepository.saveAndFlush(booking);
+    }
 }
