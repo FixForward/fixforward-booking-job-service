@@ -46,6 +46,14 @@ public class RepairJob {
     protected RepairJob() {
     }
 
+    /** Creates a repair job through the domain API while retaining the JPA constructor. */
+    public static RepairJob create(Booking booking, String status) {
+        RepairJob repairJob = new RepairJob();
+        repairJob.setBooking(booking);
+        repairJob.setStatus(status);
+        return repairJob;
+    }
+
     @PrePersist
     void onCreate() {
         Instant now = Instant.now();
