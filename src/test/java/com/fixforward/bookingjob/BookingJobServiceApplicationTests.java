@@ -7,6 +7,8 @@ import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
 import com.fixforward.bookingjob.repairjob.InspectionRecordRepository;
+import com.fixforward.bookingjob.messaging.OutboxEvent;
+import com.fixforward.bookingjob.messaging.OutboxEventRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -44,6 +46,9 @@ class BookingJobServiceApplicationTests {
 
     @Autowired
     private InspectionRecordRepository inspectionRecordRepository;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
 
     @Autowired
     private MockMvc mockMvc;
@@ -562,6 +567,22 @@ class BookingJobServiceApplicationTests {
         assertThat(history).extracting(RepairJobStatusHistory::getNewStatus)
                 .containsExactly("BOOKING_CONFIRMED", "TECHNICIAN_ASSIGNED", "TECHNICIAN_ON_THE_WAY");
         assertThat(history).allSatisfy(entry -> assertThat(entry.getChangedAt()).isNotNull());
+
+        var outboxEvents = outboxEventRepository.findAll().stream()
+                .filter(event -> event.getAggregateId().equals(repairJobId))
+                .toList();
+        assertThat(outboxEvents).hasSize(2);
+        assertThat(outboxEvents).extracting(OutboxEvent::getEventType)
+                .containsOnly("RepairJobStatusChanged");
+        assertThat(outboxEvents).extracting(OutboxEvent::getSchemaVersion)
+                .containsOnly(1);
+        assertThat(outboxEvents).extracting(OutboxEvent::getRoutingKey)
+                .containsOnly("repair-job.status-changed.v1");
+        assertThat(outboxEvents).allSatisfy(event -> {
+            assertThat(event.getPayload()).contains("\\"eventType\\":\\"RepairJobStatusChanged\\"");
+            assertThat(event.getPayload()).contains(repairJobId.toString());
+            assertThat(event.getPublishedAt()).isNull();
+        });
     }
 
     @Test
