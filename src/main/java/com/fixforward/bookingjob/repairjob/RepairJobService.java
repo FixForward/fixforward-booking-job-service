@@ -1,5 +1,10 @@
 package com.fixforward.bookingjob.repairjob;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fixforward.bookingjob.messaging.OutboxEvent;
+import com.fixforward.bookingjob.messaging.OutboxEventRepository;
+import com.fixforward.bookingjob.messaging.RepairJobStatusChangedEvent;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,15 +19,21 @@ public class RepairJobService {
     private final RepairJobRepository repairJobRepository;
     private final RepairJobStatusHistoryRepository statusHistoryRepository;
     private final InspectionRecordRepository inspectionRecordRepository;
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper;
 
     public RepairJobService(
             RepairJobRepository repairJobRepository,
             RepairJobStatusHistoryRepository statusHistoryRepository,
-            InspectionRecordRepository inspectionRecordRepository
+            InspectionRecordRepository inspectionRecordRepository,
+            OutboxEventRepository outboxEventRepository,
+            ObjectMapper objectMapper
     ) {
         this.repairJobRepository = repairJobRepository;
         this.statusHistoryRepository = statusHistoryRepository;
         this.inspectionRecordRepository = inspectionRecordRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -66,6 +77,31 @@ public class RepairJobService {
                 currentStatus.name(),
                 requestedStatus.name()
         ));
+
+        RepairJobStatusChangedEvent event = RepairJobStatusChangedEvent.create(
+                savedRepairJob.getId(),
+                savedRepairJob.getBooking().getId(),
+                currentStatus.name(),
+                requestedStatus.name()
+        );
+        try {
+            outboxEventRepository.save(OutboxEvent.create(
+                    event.eventId(),
+                    event.eventType(),
+                    event.schemaVersion(),
+                    "RepairJob",
+                    event.repairJobId(),
+                    RepairJobStatusChangedEvent.ROUTING_KEY,
+                    objectMapper.writeValueAsString(event),
+                    event.occurredAt()
+            ));
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException(
+                    "Could not serialize RepairJobStatusChanged event",
+                    exception
+            );
+        }
+
         return savedRepairJob;
     }
 
