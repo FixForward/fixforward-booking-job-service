@@ -6,7 +6,6 @@ import com.fixforward.bookingjob.repairjob.RepairJob;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
-import com.fixforward.bookingjob.repairjob.InspectionRecord;
 import com.fixforward.bookingjob.repairjob.InspectionRecordRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -622,7 +621,12 @@ class BookingJobServiceApplicationTests {
                 .andExpect(jsonPath("$.inspectedAt").exists());
 
         var records = inspectionRecordRepository.findByRepairJobIdOrderByIdAsc(repairJobId);
+        UUID assignedTechnicianId = repairJobRepository.findById(repairJobId).orElseThrow()
+                .getBooking().getTechnicianId();
         assertThat(records).hasSize(1);
+        assertThat(records.get(0).getTechnicianId()).isEqualTo(assignedTechnicianId);
+        assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
+                .isEqualTo("INSPECTION_IN_PROGRESS");
         assertThat(records.get(0).getRequiredParts())
                 .containsExactly("Drain pump filter", "Hose clamp");
 
