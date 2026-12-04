@@ -164,4 +164,93 @@ class BookingJobServiceApplicationTests {
                                 """.formatted(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID())))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void schedulesAppointmentForExistingBooking() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        LocalDate appointmentDate = LocalDate.now().plusDays(3);
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "appointmentDate": "%s",
+                                  "timeSlot": "10:00-12:00"
+                                }
+                                """.formatted(appointmentDate)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bookingId").value(bookingId.toString()))
+                .andExpect(jsonPath("$.appointmentDate").value(appointmentDate.toString()))
+                .andExpect(jsonPath("$.timeSlot").value("10:00-12:00"))
+                .andExpect(jsonPath("$.status").value("BOOKING_CONFIRMED"))
+                .andExpect(jsonPath("$.updatedAt").exists());
+
+        Booking scheduled = bookingRepository.findById(bookingId).orElseThrow();
+        assertThat(scheduled.getAppointmentDate()).isEqualTo(appointmentDate);
+        assertThat(scheduled.getTimeSlot()).isEqualTo("10:00-12:00");
+    }
+
+    @Test
+    void rejectsAppointmentDateInThePast() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "appointmentDate": "%s",
+                                  "timeSlot": "10:00-12:00"
+                                }
+                                """.formatted(LocalDate.now().minusDays(1))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsAppointmentWithBlankTimeSlot() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "appointmentDate": "%s",
+                                  "timeSlot": "   "
+                                }
+                                """.formatted(LocalDate.now().plusDays(1))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void returnsNotFoundWhenSchedulingUnknownBooking() throws Exception {
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "appointmentDate": "%s",
+                                  "timeSlot": "10:00-12:00"
+                                }
+                                """.formatted(LocalDate.now().plusDays(1))))
+                .andExpect(status().isNotFound());
+    }
+
+    private UUID createBookingForScheduling() throws Exception {
+        String responseLocation = mockMvc.perform(post("/api/v1/bookings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "customerId": "%s",
+                                  "repairRequestId": "%s",
+                                  "quotationId": "%s",
+                                  "providerId": "%s"
+                                }
+                                """.formatted(UUID.randomUUID(), UUID.randomUUID(),
+                                UUID.randomUUID(), UUID.randomUUID())))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getHeader("Location");
+
+        return UUID.fromString(responseLocation.substring(responseLocation.lastIndexOf('/') + 1));
+    }
+
 }
