@@ -51,7 +51,7 @@ public class Booking {
     private String timeSlot;
 
     @Column(nullable = false, length = 50)
-    private String status = "BOOKING_CONFIRMED";
+    private String status;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
