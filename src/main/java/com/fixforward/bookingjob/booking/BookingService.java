@@ -5,6 +5,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
+import java.util.UUID;
+
 @Service
 public class BookingService {
 
@@ -31,6 +34,27 @@ public class BookingService {
         booking.setQuotationId(request.quotationId());
         booking.setProviderId(request.providerId());
         booking.setStatus(BOOKING_CONFIRMED);
+
+        return bookingRepository.saveAndFlush(booking);
+    }
+
+    @Transactional
+    public Booking scheduleAppointment(UUID bookingId, AppointmentSchedulingRequest request) {
+        if (request.appointmentDate().isBefore(LocalDate.now())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Appointment date cannot be in the past"
+            );
+        }
+
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Booking not found"
+                ));
+
+        booking.setAppointmentDate(request.appointmentDate());
+        booking.setTimeSlot(request.timeSlot());
 
         return bookingRepository.saveAndFlush(booking);
     }
