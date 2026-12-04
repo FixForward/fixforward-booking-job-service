@@ -84,3 +84,11 @@ The `Booking` entity stores the booking record and references the related custom
 The model also reserves the appointment date and time-slot fields managed by the later scheduling increment, and an optional technician identifier managed by the later assignment increment. Booking status is stored as a required string, but this task does not prescribe an initial status or status-transition vocabulary. Those business rules must be confirmed and implemented with the later booking/job workflow tasks.
 
 The database table is created by Flyway migration `V2__create_booking_table.sql`. The JPA model does not use Hibernate schema generation in production.
+
+## RepairJob domain model (R6.4)
+
+A `RepairJob` represents the execution lifecycle created for a Booking. It has its own UUID identifier and a required Booking relationship. The relationship is one-to-one: a Booking can be associated with at most one RepairJob. The foreign key is local to this service's database.
+
+The entity stores a required status string and creation/update timestamps. The project brief supplies example repair-progress statuses, but explicitly requires final transitions to be enforced by backend business rules. Therefore R6.4 does not choose an initial status or implement status transitions. The status vocabulary and lifecycle rules belong to R6.8.
+
+Inspection findings, required parts, repair actions, completion reports, costs and warranty details are deferred to the inspection and completion tasks; they are not flattened into the RepairJob row.
