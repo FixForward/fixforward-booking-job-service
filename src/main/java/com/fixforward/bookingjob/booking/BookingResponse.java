@@ -1,6 +1,7 @@
 package com.fixforward.bookingjob.booking;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 public record BookingResponse(
@@ -9,6 +10,8 @@ public record BookingResponse(
         UUID repairRequestId,
         UUID quotationId,
         UUID providerId,
+        LocalDate appointmentDate,
+        String timeSlot,
         String status,
         Instant createdAt,
         Instant updatedAt
@@ -20,6 +23,8 @@ public record BookingResponse(
                 booking.getRepairRequestId(),
                 booking.getQuotationId(),
                 booking.getProviderId(),
+                booking.getAppointmentDate(),
+                booking.getTimeSlot(),
                 booking.getStatus(),
                 booking.getCreatedAt(),
                 booking.getUpdatedAt()
