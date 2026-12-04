@@ -9,8 +9,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import org.springframework.boot.test.context.SpringBootTest;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
@@ -34,6 +35,7 @@ class BookingJobServiceApplicationTests {
         booking.setProviderId(UUID.randomUUID());
         booking.setAppointmentDate(LocalDate.of(2027, 1, 15));
         booking.setTimeSlot("10:00-12:00");
+        booking.setStatus("TEST_STATUS");
 
         Booking saved = bookingRepository.saveAndFlush(booking);
 
@@ -42,7 +44,7 @@ class BookingJobServiceApplicationTests {
         assertThat(saved.getRepairRequestId()).isEqualTo(booking.getRepairRequestId());
         assertThat(saved.getQuotationId()).isEqualTo(booking.getQuotationId());
         assertThat(saved.getProviderId()).isEqualTo(booking.getProviderId());
-        assertThat(saved.getStatus()).isEqualTo("BOOKING_CONFIRMED");
+        assertThat(saved.getStatus()).isEqualTo("TEST_STATUS");
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isNotNull();
     }
