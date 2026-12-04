@@ -13,13 +13,16 @@ public class RepairJobService {
 
     private final RepairJobRepository repairJobRepository;
     private final RepairJobStatusHistoryRepository statusHistoryRepository;
+    private final InspectionRecordRepository inspectionRecordRepository;
 
     public RepairJobService(
             RepairJobRepository repairJobRepository,
-            RepairJobStatusHistoryRepository statusHistoryRepository
+            RepairJobStatusHistoryRepository statusHistoryRepository,
+            InspectionRecordRepository inspectionRecordRepository
     ) {
         this.repairJobRepository = repairJobRepository;
         this.statusHistoryRepository = statusHistoryRepository;
+        this.inspectionRecordRepository = inspectionRecordRepository;
     }
 
     @Transactional
@@ -73,9 +76,60 @@ public class RepairJobService {
         }
 
         return statusHistoryRepository
-                .findByRepairJobIdOrderByChangedAtAscIdAsc(repairJobId)
+                .findByRepairJobIdOrderByIdAsc(repairJobId)
                 .stream()
                 .map(RepairJobStatusHistoryResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public InspectionRecordResponse createInspectionRecord(
+            UUID repairJobId,
+            InspectionRecordRequest request
+    ) {
+        RepairJob repairJob = repairJobRepository.findById(repairJobId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Repair job not found"
+                ));
+
+        if (!RepairJobStatus.INSPECTION_IN_PROGRESS.name().equals(repairJob.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Inspection records can only be submitted while the repair job is INSPECTION_IN_PROGRESS"
+            );
+        }
+
+        UUID technicianId = repairJob.getBooking().getTechnicianId();
+        if (technicianId == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A technician must be assigned before an inspection can be recorded"
+            );
+        }
+
+        InspectionRecord record = new InspectionRecord();
+        record.setRepairJob(repairJob);
+        record.setTechnicianId(technicianId);
+        record.setActualSymptoms(request.actualSymptoms().trim());
+        record.setInspectionObservations(request.inspectionObservations().trim());
+        record.setSuspectedFault(request.suspectedFault().trim());
+        record.setDiagnosticResults(request.diagnosticResults().trim());
+        record.setRequiredParts(request.requiredParts().stream().map(String::trim).toList());
+        record.setRecommendedRepair(request.recommendedRepair().trim());
+
+        return InspectionRecordResponse.from(inspectionRecordRepository.saveAndFlush(record));
+    }
+
+    @Transactional(readOnly = true)
+    public List<InspectionRecordResponse> getInspectionRecords(UUID repairJobId) {
+        if (!repairJobRepository.existsById(repairJobId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Repair job not found");
+        }
+
+        return inspectionRecordRepository.findByRepairJobIdOrderByIdAsc(repairJobId)
+                .stream()
+                .map(InspectionRecordResponse::from)
                 .toList();
     }
 }
