@@ -51,7 +51,7 @@ Flyway is enabled and loads versioned SQL migrations from:
 
 Migrations run automatically when the application starts. Do not use Hibernate schema auto-generation to modify the database. Add future schema changes as new versioned migration files; never edit a migration that has already been applied in a shared environment.
 
-The initial R6.2 migration establishes the Flyway migration baseline only. Booking and RepairJob tables are intentionally deferred to their dedicated entity-design tasks.
+The initial R6.2 migration establishes the Flyway migration baseline only. Booking and RepairJob tables are introduced by their dedicated entity tasks. R6.5 adds a unique quotation constraint through a new migration rather than rewriting an earlier migration.
 
 ## Run locally
 
@@ -69,7 +69,7 @@ The application starts on the Spring Boot default HTTP port, 8080.
 .\mvnw.cmd test
 ```
 
-The application-context test uses an isolated in-memory H2 database and does not require a running PostgreSQL instance. PostgreSQL/Flyway execution against the actual service database must be verified in the local development environment.
+The test profile uses an isolated in-memory H2 database and does not require a running PostgreSQL instance. PostgreSQL/Flyway execution against the actual service database must also be verified in the local development environment.
 
 ## Actuator
 
@@ -81,14 +81,35 @@ The application includes Spring Boot Actuator. The health endpoint is available 
 
 The `Booking` entity stores the booking record and references the related customer, repair request, accepted quotation and provider using UUID identifiers. These identifiers are owned by their respective services; this service does not create cross-service database foreign keys.
 
-The model also reserves the appointment date and time-slot fields managed by the later scheduling increment, and an optional technician identifier managed by the later assignment increment. Booking status is stored as a required string, but this task does not prescribe an initial status or status-transition vocabulary. Those business rules must be confirmed and implemented with the later booking/job workflow tasks.
+The model also reserves the appointment date and time-slot fields managed by R6.6, and an optional technician identifier managed by R6.7. Booking status is stored as a required string.
 
-The database table is created by Flyway migration `V2__create_booking_table.sql`. The JPA model does not use Hibernate schema generation in production.
+## Booking creation API (R6.5)
+
+Create a booking for an accepted quotation:
+
+`POST /api/v1/bookings`
+
+Request body:
+
+```json
+{
+  "customerId": "UUID",
+  "repairRequestId": "UUID",
+  "quotationId": "UUID",
+  "providerId": "UUID"
+}
+```
+
+All four identifiers are required. A successful request returns HTTP `201 Created`, a `Location` header for the new booking, and the booking representation. The initial booking status is `BOOKING_CONFIRMED`, matching the booking-progress example in the project brief.
+
+A quotation can be associated with only one booking. The service checks for an existing booking and the database enforces uniqueness to protect against concurrent duplicate requests. A duplicate returns HTTP `409 Conflict`; missing required identifiers return HTTP `400 Bad Request`.
+
+The Quotation Service repository currently contains only its scaffold README and does not yet expose an acceptance API contract. This endpoint therefore accepts the accepted quotation identifier from the caller; server-to-server verification of the quotation's accepted state is deferred until that contract exists. Appointment scheduling and technician assignment are handled by R6.6 and R6.7.
 
 ## RepairJob domain model (R6.4)
 
-A `RepairJob` represents the execution lifecycle created for a Booking. It has its own UUID identifier and a required Booking relationship. The relationship is one-to-one: a Booking can be associated with at most one RepairJob. The foreign key is local to this service's database.
+A `RepairJob` represents the execution lifecycle associated with a Booking. It has its own UUID identifier and a required Booking relationship. The relationship is one-to-one: a Booking can be associated with at most one RepairJob. The foreign key is local to this service's database.
 
-The entity stores a required status string and creation/update timestamps. The project brief supplies example repair-progress statuses, but explicitly requires final transitions to be enforced by backend business rules. Therefore R6.4 does not choose an initial status or implement status transitions. The status vocabulary and lifecycle rules belong to R6.8.
+The entity stores a required status string and creation/update timestamps. The project brief supplies example repair-progress statuses, but explicitly requires final transitions to be enforced by backend business rules. R6.4 does not choose an initial RepairJob status or implement status transitions; those rules belong to R6.8.
 
 Inspection findings, required parts, repair actions, completion reports, costs and warranty details are deferred to the inspection and completion tasks; they are not flattened into the RepairJob row.
