@@ -4,12 +4,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessagePostProcessor;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class OutboxPublisher {
@@ -18,18 +21,25 @@ public class OutboxPublisher {
 
     private final OutboxEventRepository outboxEventRepository;
     private final RabbitTemplate rabbitTemplate;
+    private final long confirmTimeoutMs;
 
     public OutboxPublisher(
             OutboxEventRepository outboxEventRepository,
-            RabbitTemplate rabbitTemplate
+            RabbitTemplate rabbitTemplate,
+            @Value("${fixforward.messaging.publisher-confirm-timeout-ms:5000}")
+            long confirmTimeoutMs
     ) {
         this.outboxEventRepository = outboxEventRepository;
         this.rabbitTemplate = rabbitTemplate;
+        this.confirmTimeoutMs = confirmTimeoutMs;
     }
 
     /**
-     * Publishes committed outbox rows. If publishing fails, the row remains
-     * pending and is retried on a later poll. Consumers must deduplicate by eventId.
+     * Publishes committed outbox rows. A row is marked published only after
+     * a positive broker confirm and successful mandatory routing. If publishing
+     * fails, it remains pending and is retried on a later poll. Consumers must
+     * deduplicate by eventId because a process crash after broker acceptance
+     * but before the database commit can still cause redelivery.
      */
     @Scheduled(fixedDelayString = "${fixforward.messaging.outbox-poll-delay-ms:1000}")
     @Transactional
@@ -45,15 +55,38 @@ public class OutboxPublisher {
                     message.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT);
                     return message;
                 };
+                CorrelationData correlationData =
+                        new CorrelationData(event.getEventId().toString());
 
                 rabbitTemplate.convertAndSend(
                         RabbitMqConfiguration.EVENTS_EXCHANGE,
                         event.getRoutingKey(),
                         event.getPayload(),
-                        persistentJsonMessage
+                        persistentJsonMessage,
+                        correlationData
                 );
+
+                CorrelationData.Confirm confirm = correlationData.getFuture()
+                        .get(confirmTimeoutMs, TimeUnit.MILLISECONDS);
+                if (!confirm.isAck()) {
+                    throw new IllegalStateException(
+                            "RabbitMQ negatively acknowledged event: " + confirm.getReason()
+                    );
+                }
+                if (correlationData.getReturned() != null) {
+                    throw new IllegalStateException(
+                            "RabbitMQ returned an unroutable event for routing key "
+                                    + event.getRoutingKey()
+                    );
+                }
+
                 event.markPublished();
-            } catch (RuntimeException exception) {
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                event.recordPublishFailure("Interrupted while awaiting RabbitMQ publisher confirm");
+                log.warn("Interrupted while publishing outbox event {}", event.getEventId());
+                break;
+            } catch (Exception exception) {
                 event.recordPublishFailure(exception.getMessage());
                 log.warn(
                         "Could not publish outbox event {} (attempt {}). It will be retried.",
