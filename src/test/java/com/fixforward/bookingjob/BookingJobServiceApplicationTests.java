@@ -510,7 +510,7 @@ class BookingJobServiceApplicationTests {
         RepairJob repairJob = repairJobRepository.findByBookingId(bookingId).orElseThrow();
 
         var history = statusHistoryRepository
-                .findByRepairJobIdOrderByChangedAtAscIdAsc(repairJob.getId());
+                .findByRepairJobIdOrderByIdAsc(repairJob.getId());
 
         assertThat(history).hasSize(1);
         assertThat(history.get(0).getPreviousStatus()).isNull();
@@ -571,7 +571,7 @@ class BookingJobServiceApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].repairJobId").value(repairJobId.toString()))
-                .andExpect(jsonPath("$[0].previousStatus").doesNotExist())
+                .andExpect(jsonPath("$[0].previousStatus").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$[0].newStatus").value("BOOKING_CONFIRMED"))
                 .andExpect(jsonPath("$[0].changedAt").exists());
     }
