@@ -397,6 +397,8 @@ class BookingJobServiceApplicationTests {
 
         assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
                 .isEqualTo("BOOKING_CONFIRMED");
+        assertThat(outboxEventRepository.findAll())
+                .noneMatch(event -> event.getAggregateId().equals(repairJobId));
     }
 
     @Test
