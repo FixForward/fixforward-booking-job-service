@@ -413,4 +413,89 @@ class BookingJobServiceApplicationTests {
                 .andExpect(status().isBadRequest());
     }
 
+
+    @Test
+    void rejectsBackwardRepairJobStatusTransition() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID repairJobId = repairJobRepository.findByBookingId(bookingId).orElseThrow().getId();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "technicianId": "%s"
+                                }
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "status": "TECHNICIAN_ASSIGNED"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "status": "BOOKING_CONFIRMED"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
+                .isEqualTo("TECHNICIAN_ASSIGNED");
+    }
+
+    @Test
+    void customerConfirmationIsTerminal() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID repairJobId = repairJobRepository.findByBookingId(bookingId).orElseThrow().getId();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "technicianId": "%s"
+                                }
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isOk());
+
+        String[] statuses = {
+                "TECHNICIAN_ASSIGNED",
+                "TECHNICIAN_ON_THE_WAY",
+                "INSPECTION_IN_PROGRESS",
+                "REPAIR_IN_PROGRESS",
+                "REPAIR_COMPLETED",
+                "CUSTOMER_CONFIRMATION"
+        };
+
+        for (String nextStatus : statuses) {
+            mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "status": "%s"
+                                    }
+                                    """.formatted(nextStatus)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value(nextStatus));
+        }
+
+        mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "status": "CUSTOMER_CONFIRMATION"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+
+        assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
+                .isEqualTo("CUSTOMER_CONFIRMATION");
+    }
+
 }
