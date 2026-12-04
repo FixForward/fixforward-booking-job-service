@@ -9,7 +9,7 @@ import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
 import com.fixforward.bookingjob.repairjob.InspectionRecordRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -51,7 +51,7 @@ class BookingJobServiceApplicationTests {
     @Test
     @Transactional
     void persistsRepairJobForBooking() {
-        Booking booking = new Booking();
+        Booking booking = Booking.create();
         booking.setCustomerId(UUID.randomUUID());
         booking.setRepairRequestId(UUID.randomUUID());
         booking.setQuotationId(UUID.randomUUID());
@@ -77,7 +77,7 @@ class BookingJobServiceApplicationTests {
     @Test
     @Transactional
     void persistsBookingWithExternalServiceReferences() {
-        Booking booking = new Booking();
+        Booking booking = Booking.create();
         booking.setCustomerId(UUID.randomUUID());
         booking.setRepairRequestId(UUID.randomUUID());
         booking.setQuotationId(UUID.randomUUID());
@@ -554,7 +554,7 @@ class BookingJobServiceApplicationTests {
                 .andExpect(status().isOk());
 
         var history = statusHistoryRepository
-                .findByRepairJobIdOrderByChangedAtAscIdAsc(repairJobId);
+                .findByRepairJobIdOrderByIdAsc(repairJobId);
 
         assertThat(history).hasSize(3);
         assertThat(history).extracting(RepairJobStatusHistory::getPreviousStatus)
