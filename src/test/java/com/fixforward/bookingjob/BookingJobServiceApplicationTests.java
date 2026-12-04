@@ -4,6 +4,8 @@ import com.fixforward.bookingjob.booking.Booking;
 import com.fixforward.bookingjob.booking.BookingRepository;
 import com.fixforward.bookingjob.repairjob.RepairJob;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
+import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
+import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -34,6 +36,9 @@ class BookingJobServiceApplicationTests {
 
     @Autowired
     private RepairJobRepository repairJobRepository;
+
+    @Autowired
+    private RepairJobStatusHistoryRepository statusHistoryRepository;
 
     @Autowired
     private MockMvc mockMvc;
@@ -496,6 +501,86 @@ class BookingJobServiceApplicationTests {
 
         assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
                 .isEqualTo("CUSTOMER_CONFIRMATION");
+    }
+
+
+    @Test
+    void recordsInitialRepairJobStatusInHistory() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        RepairJob repairJob = repairJobRepository.findByBookingId(bookingId).orElseThrow();
+
+        var history = statusHistoryRepository
+                .findByRepairJobIdOrderByChangedAtAscIdAsc(repairJob.getId());
+
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).getPreviousStatus()).isNull();
+        assertThat(history.get(0).getNewStatus()).isEqualTo("BOOKING_CONFIRMED");
+        assertThat(history.get(0).getChangedAt()).isNotNull();
+    }
+
+    @Test
+    void recordsEachSuccessfulStatusTransitionInOrder() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID repairJobId = repairJobRepository.findByBookingId(bookingId).orElseThrow().getId();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "technicianId": "%s"
+                                }
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "status": "TECHNICIAN_ASSIGNED"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "status": "TECHNICIAN_ON_THE_WAY"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        var history = statusHistoryRepository
+                .findByRepairJobIdOrderByChangedAtAscIdAsc(repairJobId);
+
+        assertThat(history).hasSize(3);
+        assertThat(history).extracting(RepairJobStatusHistory::getPreviousStatus)
+                .containsExactly(null, "BOOKING_CONFIRMED", "TECHNICIAN_ASSIGNED");
+        assertThat(history).extracting(RepairJobStatusHistory::getNewStatus)
+                .containsExactly("BOOKING_CONFIRMED", "TECHNICIAN_ASSIGNED", "TECHNICIAN_ON_THE_WAY");
+        assertThat(history).allSatisfy(entry -> assertThat(entry.getChangedAt()).isNotNull());
+    }
+
+    @Test
+    void exposesRepairJobStatusHistoryThroughApi() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID repairJobId = repairJobRepository.findByBookingId(bookingId).orElseThrow().getId();
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v1/repair-jobs/{repairJobId}/status-history", repairJobId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].repairJobId").value(repairJobId.toString()))
+                .andExpect(jsonPath("$[0].previousStatus").doesNotExist())
+                .andExpect(jsonPath("$[0].newStatus").value("BOOKING_CONFIRMED"))
+                .andExpect(jsonPath("$[0].changedAt").exists());
+    }
+
+    @Test
+    void returnsNotFoundForHistoryOfUnknownRepairJob() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v1/repair-jobs/{repairJobId}/status-history", UUID.randomUUID()))
+                .andExpect(status().isNotFound());
     }
 
 }
