@@ -158,3 +158,36 @@ The Booking and Job Service stores only the external technician UUID in `booking
 **Cross-service validation is not yet implemented.** Provider Service owns technician profiles, active status, skills and availability. Its current technician retrieval endpoint is provider-scoped and protected by provider-owner authorization. Matching Service owns technician eligibility and matching results, but its repository currently contains only a scaffold README. No service-to-service authentication and validation contract is currently available to this service. Consequently, this endpoint does not claim to verify that the technician exists, belongs to the booking's provider, is active, eligible or available. That validation must be integrated against the owning services once their service-to-service contract is defined.
 
 Technician assignment does not change booking status. Job status management remains R6.8.
+
+
+## Repair job status management API (R6.8)
+
+A RepairJob is created in the same database transaction as its Booking. Its initial status is `BOOKING_CONFIRMED`.
+
+Advance the status with:
+
+`PATCH /api/v1/repair-jobs/{repairJobId}/status`
+
+Request body:
+
+```json
+{
+  "status": "TECHNICIAN_ASSIGNED"
+}
+```
+
+The status must be one of the project brief's repair-progress values:
+
+1. `BOOKING_CONFIRMED`
+2. `TECHNICIAN_ASSIGNED`
+3. `TECHNICIAN_ON_THE_WAY`
+4. `INSPECTION_IN_PROGRESS`
+5. `REPAIR_IN_PROGRESS`
+6. `REPAIR_COMPLETED`
+7. `CUSTOMER_CONFIRMATION`
+
+**Transition rule / implementation decision:** the project brief supplies these example values and requires backend-enforced transitions, but does not specify the complete transition graph. This service therefore adopts the listed order as a strict linear sequence. Only the immediate next status is accepted. Skipped, backward, repeated and post-terminal transitions return HTTP `409 Conflict`. Unknown status values or a missing status return HTTP `400 Bad Request`; an unknown repair job returns HTTP `404 Not Found`.
+
+Before transitioning to `TECHNICIAN_ASSIGNED`, the associated Booking must already contain a technician UUID. The technician UUID is externally owned; its cross-service validation remains subject to the integration boundary documented under R6.7. Assigning a technician and advancing the job status are separate operations: first call the R6.7 assignment endpoint, then call this status endpoint.
+
+A successful transition returns HTTP `200 OK` with the repair job ID, booking ID, new status and update timestamp. `Booking.status` remains the booking's own status field; this endpoint updates `RepairJob.status` only. Status history is implemented separately in R6.9.
