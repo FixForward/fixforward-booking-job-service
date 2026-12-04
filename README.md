@@ -51,7 +51,7 @@ Flyway is enabled and loads versioned SQL migrations from:
 
 Migrations run automatically when the application starts. Do not use Hibernate schema auto-generation to modify the database. Add future schema changes as new versioned migration files; never edit a migration that has already been applied in a shared environment.
 
-The initial R6.2 migration establishes the Flyway migration baseline only. Booking and RepairJob tables are introduced by their dedicated entity tasks. R6.5 adds a unique quotation constraint through a new migration rather than rewriting an earlier migration.
+The initial R6.2 migration establishes the Flyway migration baseline only. Booking and RepairJob tables are introduced by their dedicated entity tasks. R6.5 adds a unique quotation constraint through a new migration rather than rewriting an earlier migration. R6.9 adds an append-only repair-job status history table and seeds a baseline entry for existing jobs.
 
 ## Run locally
 
@@ -190,4 +190,16 @@ The status must be one of the project brief's repair-progress values:
 
 Before transitioning to `TECHNICIAN_ASSIGNED`, the associated Booking must already contain a technician UUID. The technician UUID is externally owned; its cross-service validation remains subject to the integration boundary documented under R6.7. Assigning a technician and advancing the job status are separate operations: first call the R6.7 assignment endpoint, then call this status endpoint.
 
-A successful transition returns HTTP `200 OK` with the repair job ID, booking ID, new status and update timestamp. `Booking.status` remains the booking's own status field; this endpoint updates `RepairJob.status` only. Status history is implemented separately in R6.9.
+A successful transition returns HTTP `200 OK` with the repair job ID, booking ID, new status and update timestamp. `Booking.status` remains the booking's own status field; this endpoint updates `RepairJob.status` only.
+
+### Repair job status history (R6.9)
+
+Every newly created RepairJob receives an initial history entry with a null `previousStatus` and `newStatus` of `BOOKING_CONFIRMED`. Every successful status transition appends one history entry containing the previous status, new status and change timestamp. Status and its history entry are written in the same database transaction, so a failed transition does not create a history record.
+
+Retrieve the chronological history with:
+
+`GET /api/v1/repair-jobs/{repairJobId}/status-history`
+
+The endpoint returns an array of history entries (`id`, `repairJobId`, `previousStatus`, `newStatus`, `changedAt`). An unknown repair job returns HTTP `404 Not Found`. The history table is append-only from the service's application flow; it does not expose update or delete operations.
+
+Flyway V6 creates the history table and adds a baseline snapshot for each existing RepairJob. Earlier transitions cannot be reconstructed because R6.8 did not persist them; the migration records only the status present when V6 is applied.
