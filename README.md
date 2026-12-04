@@ -51,7 +51,7 @@ Flyway is enabled and loads versioned SQL migrations from:
 
 Migrations run automatically when the application starts. Do not use Hibernate schema auto-generation to modify the database. Add future schema changes as new versioned migration files; never edit a migration that has already been applied in a shared environment.
 
-The initial R6.2 migration establishes the Flyway migration baseline only. Booking and RepairJob tables are introduced by their dedicated entity tasks. R6.5 adds a unique quotation constraint through a new migration rather than rewriting an earlier migration. R6.9 adds an append-only repair-job status history table and seeds a baseline entry for existing jobs.
+The initial R6.2 migration establishes the Flyway migration baseline only. Booking and RepairJob tables are introduced by their dedicated entity tasks. R6.5 adds a unique quotation constraint through a new migration rather than rewriting an earlier migration. R6.9 adds an append-only repair-job status history table and seeds a baseline entry for existing jobs. R6.10 adds technician inspection records and their ordered required-parts collection.
 
 ## Run locally
 
@@ -203,3 +203,43 @@ Retrieve the chronological history with:
 The endpoint returns an array of history entries (`id`, `repairJobId`, `previousStatus`, `newStatus`, `changedAt`). Entries are ordered by their database-generated insertion ID, avoiding reliance on timestamp precision for ordering. An unknown repair job returns HTTP `404 Not Found`. The history table is append-only from the service's application flow; it does not expose update or delete operations.
 
 Flyway V6 creates the history table and adds a baseline snapshot for each existing RepairJob. Earlier transitions cannot be reconstructed because R6.8 did not persist them; the migration records only the status present when V6 is applied.
+
+
+## Technician inspection records (R6.10)
+
+The project brief's technician inspection step asks the technician to record:
+- Actual symptoms.
+- Inspection observations.
+- Suspected fault.
+- Diagnostic results.
+- Required parts.
+- Recommended repair.
+
+Create an inspection record for a repair job:
+
+`POST /api/v1/repair-jobs/{repairJobId}/inspections`
+
+Example request:
+
+```json
+{
+  "actualSymptoms": "Washing machine does not drain water",
+  "inspectionObservations": "Water remains in the drum after the cycle",
+  "suspectedFault": "Drain pump may be obstructed",
+  "diagnosticResults": "Pump filter blocked; impeller rotates after cleaning",
+  "requiredParts": ["Drain pump filter", "Hose clamp"],
+  "recommendedRepair": "Replace the damaged filter and secure the drain hose"
+}
+```
+
+The six inspection details are required; `requiredParts` may be an empty array when no parts are needed. The service records the assigned technician UUID from the Booking rather than accepting a caller-supplied technician identity. The UUID is a snapshot reference only; technician identity and profile remain owned by Provider Service.
+
+An inspection can be submitted only while the RepairJob status is `INSPECTION_IN_PROGRESS`, and a technician must already be assigned. These are workflow safeguards introduced by this implementation; the project brief describes the inspection step but does not explicitly define endpoint validation rules. Invalid state returns HTTP `409 Conflict`; a missing repair job returns HTTP `404 Not Found`; invalid or missing request fields return HTTP `400 Bad Request`. A successful creation returns HTTP `201 Created`.
+
+Retrieve inspection records with:
+
+`GET /api/v1/repair-jobs/{repairJobId}/inspections`
+
+The response is an array ordered by record insertion ID. Multiple inspection records are supported so that a later inspection can be recorded without overwriting an earlier technician's findings. This cardinality is an implementation choice because the project brief does not specify whether a job may have one or multiple inspections.
+
+Inspection records are technician-authored inputs. AI-assisted diagnosis and report generation may support the technician, but this endpoint does not generate or approve diagnoses. Human confirmation remains important, as stated in the project brief.
