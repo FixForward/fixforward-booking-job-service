@@ -87,7 +87,10 @@ public class OutboxPublisher {
                 log.warn("Interrupted while publishing outbox event {}", event.getEventId());
                 break;
             } catch (Exception exception) {
-                event.recordPublishFailure(exception.getMessage());
+                String failureReason = exception.getMessage() == null
+                        ? exception.getClass().getSimpleName()
+                        : exception.getMessage();
+                event.recordPublishFailure(failureReason);
                 log.warn(
                         "Could not publish outbox event {} (attempt {}). It will be retried.",
                         event.getEventId(),
