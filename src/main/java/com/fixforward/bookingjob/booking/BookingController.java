@@ -2,12 +2,15 @@ package com.fixforward.bookingjob.booking;
 
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/bookings")
@@ -29,5 +32,14 @@ public class BookingController {
         return ResponseEntity
                 .created(URI.create("/api/v1/bookings/" + booking.getId()))
                 .body(response);
+    }
+
+    @PutMapping("/{bookingId}/appointment")
+    public ResponseEntity<AppointmentSchedulingResponse> scheduleAppointment(
+            @PathVariable UUID bookingId,
+            @Valid @RequestBody AppointmentSchedulingRequest request
+    ) {
+        Booking booking = bookingService.scheduleAppointment(bookingId, request);
+        return ResponseEntity.ok(AppointmentSchedulingResponse.from(booking));
     }
 }
