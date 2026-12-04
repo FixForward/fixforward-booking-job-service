@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -121,6 +120,36 @@ class OutboxPublisherTests {
         assertThat(event.getPublishedAt()).isNull();
         assertThat(event.getPublishAttempts()).isEqualTo(1);
         assertThat(event.getLastError()).contains("TimeoutException");
+    }
+
+    @Test
+    void retriesPendingEventOnNextPollAndMarksItPublishedAfterLaterPositiveConfirm() {
+        OutboxEvent event = pendingEvent();
+        when(repository.findTop100ByPublishedAtIsNullOrderByOccurredAtAscEventIdAsc())
+                .thenReturn(List.of(event));
+        AtomicInteger sendCount = new AtomicInteger();
+        doAnswer(invocation -> {
+            CorrelationData correlationData = invocation.getArgument(4);
+            boolean ack = sendCount.incrementAndGet() == 2;
+            correlationData.getFuture().complete(new CorrelationData.Confirm(ack, "temporary broker rejection"));
+            return null;
+        }).when(rabbitTemplate).convertAndSend(
+                anyString(), anyString(), any(), any(MessagePostProcessor.class), any(CorrelationData.class)
+        );
+
+        OutboxPublisher publisher = publisher(1_000);
+        publisher.publishPendingEvents();
+
+        assertThat(event.getPublishedAt()).isNull();
+        assertThat(event.getPublishAttempts()).isEqualTo(1);
+
+        publisher.publishPendingEvents();
+
+        assertThat(event.getPublishedAt()).isNotNull();
+        assertThat(event.getPublishAttempts()).isEqualTo(1);
+        verify(rabbitTemplate, org.mockito.Mockito.times(2)).convertAndSend(
+                anyString(), anyString(), any(), any(MessagePostProcessor.class), any(CorrelationData.class)
+        );
     }
 
     @Test
