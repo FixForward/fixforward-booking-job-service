@@ -200,6 +200,6 @@ Retrieve the chronological history with:
 
 `GET /api/v1/repair-jobs/{repairJobId}/status-history`
 
-The endpoint returns an array of history entries (`id`, `repairJobId`, `previousStatus`, `newStatus`, `changedAt`). An unknown repair job returns HTTP `404 Not Found`. The history table is append-only from the service's application flow; it does not expose update or delete operations.
+The endpoint returns an array of history entries (`id`, `repairJobId`, `previousStatus`, `newStatus`, `changedAt`). Entries are ordered by their database-generated insertion ID, avoiding reliance on timestamp precision for ordering. An unknown repair job returns HTTP `404 Not Found`. The history table is append-only from the service's application flow; it does not expose update or delete operations.
 
 Flyway V6 creates the history table and adds a baseline snapshot for each existing RepairJob. Earlier transitions cannot be reconstructed because R6.8 did not persist them; the migration records only the status present when V6 is applied.
