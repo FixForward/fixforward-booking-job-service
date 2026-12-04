@@ -66,6 +66,11 @@ public class Booking {
     protected Booking() {
     }
 
+    /** Creates a Booking instance for use by application code outside this entity package. */
+    public static Booking create() {
+        return new Booking();
+    }
+
     @PrePersist
     void onCreate() {
         Instant now = Instant.now();
