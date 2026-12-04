@@ -135,3 +135,26 @@ Both fields are required. The appointment date must be today or a future date; a
 The time slot is stored as a caller-provided label (maximum 100 characters). No canonical slot format, provider operating hours, availability calendar, or capacity rules are defined in the current project contract, so this task does not invent those rules. Repeating the PUT request updates the appointment details on the same booking.
 
 Scheduling does not change the booking status and does not assign a technician. Technician assignment remains R6.7; booking/job lifecycle transitions remain R6.8.
+
+
+## Technician assignment API (R6.7)
+
+Assign or replace the technician reference on an existing booking:
+
+`PUT /api/v1/bookings/{bookingId}/technician`
+
+Request body:
+
+```json
+{
+  "technicianId": "UUID"
+}
+```
+
+The technician ID is required. A successful request returns HTTP `200 OK` with the booking ID, provider ID, assigned technician ID, unchanged booking status and update timestamp. A booking that does not exist returns HTTP `404 Not Found`; a missing technician ID returns HTTP `400 Bad Request`. Repeating the PUT request replaces the assigned technician reference.
+
+The Booking and Job Service stores only the external technician UUID in `bookings.technician_id`. It does not create a cross-service foreign key or copy technician profile data.
+
+**Cross-service validation is not yet implemented.** Provider Service owns technician profiles, active status, skills and availability. Its current technician retrieval endpoint is provider-scoped and protected by provider-owner authorization. Matching Service owns technician eligibility and matching results, but its repository currently contains only a scaffold README. No service-to-service authentication and validation contract is currently available to this service. Consequently, this endpoint does not claim to verify that the technician exists, belongs to the booking's provider, is active, eligible or available. That validation must be integrated against the owning services once their service-to-service contract is defined.
+
+Technician assignment does not change booking status. Job status management remains R6.8.
