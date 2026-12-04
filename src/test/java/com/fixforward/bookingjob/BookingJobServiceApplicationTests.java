@@ -579,7 +579,8 @@ class BookingJobServiceApplicationTests {
         assertThat(outboxEvents).extracting(OutboxEvent::getRoutingKey)
                 .containsOnly("repair-job.status-changed.v1");
         assertThat(outboxEvents).allSatisfy(event -> {
-            assertThat(event.getPayload()).contains("\\"eventType\\":\\"RepairJobStatusChanged\\"");
+            assertThat(event.getPayload()).contains("\"eventType\":\"RepairJobStatusChanged\"");
+            assertThat(event.getPayload()).contains("\"schemaVersion\":1");
             assertThat(event.getPayload()).contains(repairJobId.toString());
             assertThat(event.getPublishedAt()).isNull();
         });
