@@ -16,7 +16,7 @@ This repository is a Spring Boot application built with Java 21 and Maven.
 - JDK 21
 - Maven Wrapper (included)
 - PostgreSQL 16 for local service execution
-- Docker Desktop (if PostgreSQL is started through the shared infrastructure repository)
+- RabbitMQ 4 (if event publishing is enabled; it is provided by the shared infrastructure repository)\n- Docker Desktop (if PostgreSQL and RabbitMQ are started through the shared infrastructure repository)
 
 ## PostgreSQL configuration
 
