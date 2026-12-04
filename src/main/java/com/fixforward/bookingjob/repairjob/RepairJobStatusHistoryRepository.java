@@ -8,5 +8,5 @@ import java.util.UUID;
 public interface RepairJobStatusHistoryRepository
         extends JpaRepository<RepairJobStatusHistory, UUID> {
 
-    List<RepairJobStatusHistory> findByRepairJobIdOrderByChangedAtAscIdAsc(UUID repairJobId);
+    List<RepairJobStatusHistory> findByRepairJobIdOrderByIdAsc(UUID repairJobId);
 }
