@@ -2,6 +2,8 @@ package com.fixforward.bookingjob;
 
 import com.fixforward.bookingjob.booking.Booking;
 import com.fixforward.bookingjob.booking.BookingRepository;
+import com.fixforward.bookingjob.repairjob.RepairJob;
+import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +22,33 @@ class BookingJobServiceApplicationTests {
 
     @Autowired
     private BookingRepository bookingRepository;
+
+    @Autowired
+    private RepairJobRepository repairJobRepository;
+
+    @Test
+    @Transactional
+    void persistsRepairJobForBooking() {
+        Booking booking = new Booking();
+        booking.setCustomerId(UUID.randomUUID());
+        booking.setRepairRequestId(UUID.randomUUID());
+        booking.setQuotationId(UUID.randomUUID());
+        booking.setProviderId(UUID.randomUUID());
+        booking.setStatus("TEST_BOOKING_STATUS");
+        Booking savedBooking = bookingRepository.saveAndFlush(booking);
+
+        RepairJob repairJob = new RepairJob();
+        repairJob.setBooking(savedBooking);
+        repairJob.setStatus("TEST_JOB_STATUS");
+
+        RepairJob savedJob = repairJobRepository.saveAndFlush(repairJob);
+
+        assertThat(savedJob.getId()).isNotNull();
+        assertThat(savedJob.getBooking().getId()).isEqualTo(savedBooking.getId());
+        assertThat(repairJobRepository.findByBookingId(savedBooking.getId())).contains(savedJob);
+        assertThat(savedJob.getCreatedAt()).isNotNull();
+        assertThat(savedJob.getUpdatedAt()).isNotNull();
+    }
 
     @Test
     void contextLoads() {
