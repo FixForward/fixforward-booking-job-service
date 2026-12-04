@@ -68,9 +68,9 @@ public class OutboxPublisher {
 
                 CorrelationData.Confirm confirm = correlationData.getFuture()
                         .get(confirmTimeoutMs, TimeUnit.MILLISECONDS);
-                if (!confirm.isAck()) {
+                if (!confirm.ack()) {
                     throw new IllegalStateException(
-                            "RabbitMQ negatively acknowledged event: " + confirm.getReason()
+                            "RabbitMQ negatively acknowledged event: " + confirm.reason()
                     );
                 }
                 if (correlationData.getReturned() != null) {
