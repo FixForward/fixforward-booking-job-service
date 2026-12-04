@@ -1,7 +1,7 @@
 package com.fixforward.bookingjob.repairjob;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import com.fixforward.bookingjob.messaging.OutboxEvent;
 import com.fixforward.bookingjob.messaging.OutboxEventRepository;
 import com.fixforward.bookingjob.messaging.RepairJobStatusChangedEvent;
@@ -20,20 +20,20 @@ public class RepairJobService {
     private final RepairJobStatusHistoryRepository statusHistoryRepository;
     private final InspectionRecordRepository inspectionRecordRepository;
     private final OutboxEventRepository outboxEventRepository;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public RepairJobService(
             RepairJobRepository repairJobRepository,
             RepairJobStatusHistoryRepository statusHistoryRepository,
             InspectionRecordRepository inspectionRecordRepository,
             OutboxEventRepository outboxEventRepository,
-            ObjectMapper objectMapper
+            JsonMapper jsonMapper
     ) {
         this.repairJobRepository = repairJobRepository;
         this.statusHistoryRepository = statusHistoryRepository;
         this.inspectionRecordRepository = inspectionRecordRepository;
         this.outboxEventRepository = outboxEventRepository;
-        this.objectMapper = objectMapper;
+        this.jsonMapper = jsonMapper;
     }
 
     @Transactional
@@ -92,10 +92,10 @@ public class RepairJobService {
                     "RepairJob",
                     event.repairJobId(),
                     RepairJobStatusChangedEvent.ROUTING_KEY,
-                    objectMapper.writeValueAsString(event),
+                    jsonMapper.writeValueAsString(event),
                     event.occurredAt()
             ));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException(
                     "Could not serialize RepairJobStatusChanged event",
                     exception
