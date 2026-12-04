@@ -42,4 +42,13 @@ public class BookingController {
         Booking booking = bookingService.scheduleAppointment(bookingId, request);
         return ResponseEntity.ok(AppointmentSchedulingResponse.from(booking));
     }
+
+    @PutMapping("/{bookingId}/technician")
+    public ResponseEntity<TechnicianAssignmentResponse> assignTechnician(
+            @PathVariable UUID bookingId,
+            @Valid @RequestBody TechnicianAssignmentRequest request
+    ) {
+        Booking booking = bookingService.assignTechnician(bookingId, request);
+        return ResponseEntity.ok(TechnicianAssignmentResponse.from(booking));
+    }
 }
