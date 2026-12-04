@@ -253,4 +253,49 @@ class BookingJobServiceApplicationTests {
         return UUID.fromString(responseLocation.substring(responseLocation.lastIndexOf('/') + 1));
     }
 
+
+    @Test
+    void assignsTechnicianToExistingBooking() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID technicianId = UUID.randomUUID();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "technicianId": "%s"
+                                }
+                                """.formatted(technicianId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bookingId").value(bookingId.toString()))
+                .andExpect(jsonPath("$.technicianId").value(technicianId.toString()))
+                .andExpect(jsonPath("$.bookingStatus").value("BOOKING_CONFIRMED"))
+                .andExpect(jsonPath("$.updatedAt").exists());
+
+        Booking assigned = bookingRepository.findById(bookingId).orElseThrow();
+        assertThat(assigned.getTechnicianId()).isEqualTo(technicianId);
+    }
+
+    @Test
+    void rejectsTechnicianAssignmentWithoutTechnicianId() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void returnsNotFoundWhenAssigningTechnicianToUnknownBooking() throws Exception {
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "technicianId": "%s"
+                                }
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isNotFound());
+    }
+
 }
