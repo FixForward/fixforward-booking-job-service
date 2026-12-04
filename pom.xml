@@ -35,6 +35,12 @@
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
+        <!-- R6.11: publish versioned repair-job lifecycle events through RabbitMQ. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-rabbitmq</artifactId>
+        </dependency>
+
         <!-- R6.3: JPA persistence for the Booking domain model. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
