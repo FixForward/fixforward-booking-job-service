@@ -6,6 +6,8 @@ import com.fixforward.bookingjob.repairjob.RepairJob;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
+import com.fixforward.bookingjob.repairjob.InspectionRecord;
+import com.fixforward.bookingjob.repairjob.InspectionRecordRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -20,6 +22,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -39,6 +42,9 @@ class BookingJobServiceApplicationTests {
 
     @Autowired
     private RepairJobStatusHistoryRepository statusHistoryRepository;
+
+    @Autowired
+    private InspectionRecordRepository inspectionRecordRepository;
 
     @Autowired
     private MockMvc mockMvc;
@@ -581,6 +587,131 @@ class BookingJobServiceApplicationTests {
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .get("/api/v1/repair-jobs/{repairJobId}/status-history", UUID.randomUUID()))
                 .andExpect(status().isNotFound());
+    }
+
+
+    @Test
+    void createsAndRetrievesTechnicianInspectionRecord() throws Exception {
+        UUID repairJobId = createInspectionReadyRepairJob();
+
+        String request = """
+                {
+                  "actualSymptoms": "Washing machine does not drain water",
+                  "inspectionObservations": "Water remains in the drum after the cycle",
+                  "suspectedFault": "Drain pump may be obstructed",
+                  "diagnosticResults": "Pump filter blocked; impeller rotates after cleaning",
+                  "requiredParts": ["Drain pump filter", "Hose clamp"],
+                  "recommendedRepair": "Replace the damaged filter and secure the drain hose"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/repair-jobs/{repairJobId}/inspections", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").exists())
+                .andExpect(jsonPath("$.repairJobId").value(repairJobId.toString()))
+                .andExpect(jsonPath("$.technicianId").exists())
+                .andExpect(jsonPath("$.actualSymptoms").value("Washing machine does not drain water"))
+                .andExpect(jsonPath("$.inspectionObservations").value("Water remains in the drum after the cycle"))
+                .andExpect(jsonPath("$.suspectedFault").value("Drain pump may be obstructed"))
+                .andExpect(jsonPath("$.diagnosticResults").value("Pump filter blocked; impeller rotates after cleaning"))
+                .andExpect(jsonPath("$.requiredParts[0]").value("Drain pump filter"))
+                .andExpect(jsonPath("$.requiredParts[1]").value("Hose clamp"))
+                .andExpect(jsonPath("$.recommendedRepair").value("Replace the damaged filter and secure the drain hose"))
+                .andExpect(jsonPath("$.inspectedAt").exists());
+
+        var records = inspectionRecordRepository.findByRepairJobIdOrderByIdAsc(repairJobId);
+        assertThat(records).hasSize(1);
+        assertThat(records.get(0).getRequiredParts())
+                .containsExactly("Drain pump filter", "Hose clamp");
+
+        mockMvc.perform(get("/api/v1/repair-jobs/{repairJobId}/inspections", repairJobId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].repairJobId").value(repairJobId.toString()));
+    }
+
+    @Test
+    void rejectsInspectionRecordBeforeInspectionStatus() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID repairJobId = repairJobRepository.findByBookingId(bookingId).orElseThrow().getId();
+
+        mockMvc.perform(post("/api/v1/repair-jobs/{repairJobId}/inspections", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInspectionRequest()))
+                .andExpect(status().isConflict());
+
+        assertThat(inspectionRecordRepository.findByRepairJobIdOrderByIdAsc(repairJobId)).isEmpty();
+    }
+
+    @Test
+    void rejectsInspectionRecordWithMissingRequiredField() throws Exception {
+        UUID repairJobId = createInspectionReadyRepairJob();
+
+        mockMvc.perform(post("/api/v1/repair-jobs/{repairJobId}/inspections", repairJobId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "actualSymptoms": "No power",
+                                  "inspectionObservations": "No indicator lights",
+                                  "suspectedFault": "",
+                                  "diagnosticResults": "Power supply checked",
+                                  "requiredParts": [],
+                                  "recommendedRepair": "Replace power board"
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void returnsNotFoundWhenListingInspectionsForUnknownRepairJob() throws Exception {
+        mockMvc.perform(get("/api/v1/repair-jobs/{repairJobId}/inspections", UUID.randomUUID()))
+                .andExpect(status().isNotFound());
+    }
+
+    private UUID createInspectionReadyRepairJob() throws Exception {
+        UUID bookingId = createBookingForScheduling();
+        UUID repairJobId = repairJobRepository.findByBookingId(bookingId).orElseThrow().getId();
+
+        mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "technicianId": "%s"
+                                }
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isOk());
+
+        String[] statuses = {
+                "TECHNICIAN_ASSIGNED",
+                "TECHNICIAN_ON_THE_WAY",
+                "INSPECTION_IN_PROGRESS"
+        };
+        for (String nextStatus : statuses) {
+            mockMvc.perform(patch("/api/v1/repair-jobs/{repairJobId}/status", repairJobId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "status": "%s"
+                                    }
+                                    """.formatted(nextStatus)))
+                    .andExpect(status().isOk());
+        }
+        return repairJobId;
+    }
+
+    private String validInspectionRequest() {
+        return """
+                {
+                  "actualSymptoms": "No power",
+                  "inspectionObservations": "No indicator lights",
+                  "suspectedFault": "Power board fault",
+                  "diagnosticResults": "Input voltage present",
+                  "requiredParts": [],
+                  "recommendedRepair": "Replace power board"
+                }
+                """;
     }
 
 }
