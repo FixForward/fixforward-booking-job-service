@@ -6,14 +6,20 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
+import java.util.List;
 
 @Service
 public class RepairJobService {
 
     private final RepairJobRepository repairJobRepository;
+    private final RepairJobStatusHistoryRepository statusHistoryRepository;
 
-    public RepairJobService(RepairJobRepository repairJobRepository) {
+    public RepairJobService(
+            RepairJobRepository repairJobRepository,
+            RepairJobStatusHistoryRepository statusHistoryRepository
+    ) {
         this.repairJobRepository = repairJobRepository;
+        this.statusHistoryRepository = statusHistoryRepository;
     }
 
     @Transactional
@@ -51,6 +57,25 @@ public class RepairJobService {
         }
 
         repairJob.setStatus(requestedStatus.name());
-        return repairJobRepository.saveAndFlush(repairJob);
+        RepairJob savedRepairJob = repairJobRepository.saveAndFlush(repairJob);
+        statusHistoryRepository.saveAndFlush(new RepairJobStatusHistory(
+                savedRepairJob,
+                currentStatus.name(),
+                requestedStatus.name()
+        ));
+        return savedRepairJob;
+    }
+
+    @Transactional(readOnly = true)
+    public List<RepairJobStatusHistoryResponse> getStatusHistory(UUID repairJobId) {
+        if (!repairJobRepository.existsById(repairJobId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Repair job not found");
+        }
+
+        return statusHistoryRepository
+                .findByRepairJobIdOrderByChangedAtAscIdAsc(repairJobId)
+                .stream()
+                .map(RepairJobStatusHistoryResponse::from)
+                .toList();
     }
 }
