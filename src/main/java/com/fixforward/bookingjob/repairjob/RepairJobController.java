@@ -2,7 +2,9 @@ package com.fixforward.bookingjob.repairjob;
 
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -39,5 +41,24 @@ public class RepairJobController {
             @PathVariable UUID repairJobId
     ) {
         return ResponseEntity.ok(repairJobService.getStatusHistory(repairJobId));
+    }
+
+    @PostMapping("/{repairJobId}/inspections")
+    public ResponseEntity<InspectionRecordResponse> createInspectionRecord(
+            @PathVariable UUID repairJobId,
+            @Valid @RequestBody InspectionRecordRequest request
+    ) {
+        InspectionRecordResponse response = repairJobService.createInspectionRecord(
+                repairJobId,
+                request
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping("/{repairJobId}/inspections")
+    public ResponseEntity<List<InspectionRecordResponse>> getInspectionRecords(
+            @PathVariable UUID repairJobId
+    ) {
+        return ResponseEntity.ok(repairJobService.getInspectionRecords(repairJobId));
     }
 }
