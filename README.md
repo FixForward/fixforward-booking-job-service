@@ -81,6 +81,6 @@ The application includes Spring Boot Actuator. The health endpoint is available 
 
 The `Booking` entity stores the booking record and references the related customer, repair request, accepted quotation and provider using UUID identifiers. These identifiers are owned by their respective services; this service does not create cross-service database foreign keys.
 
-The model also reserves the appointment date and time-slot fields managed by the later scheduling increment, and an optional technician identifier managed by the later assignment increment. The booking status is stored as a string with the workflow's initial `BOOKING_CONFIRMED` value; status transition rules are deferred to the dedicated status-management task.
+The model also reserves the appointment date and time-slot fields managed by the later scheduling increment, and an optional technician identifier managed by the later assignment increment. Booking status is stored as a required string, but this task does not prescribe an initial status or status-transition vocabulary. Those business rules must be confirmed and implemented with the later booking/job workflow tasks.
 
 The database table is created by Flyway migration `V2__create_booking_table.sql`. The JPA model does not use Hibernate schema generation in production.
