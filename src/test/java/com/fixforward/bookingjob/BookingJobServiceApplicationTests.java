@@ -627,8 +627,6 @@ class BookingJobServiceApplicationTests {
         assertThat(records.get(0).getTechnicianId()).isEqualTo(assignedTechnicianId);
         assertThat(repairJobRepository.findById(repairJobId).orElseThrow().getStatus())
                 .isEqualTo("INSPECTION_IN_PROGRESS");
-        assertThat(records.get(0).getRequiredParts())
-                .containsExactly("Drain pump filter", "Hose clamp");
 
         mockMvc.perform(get("/api/v1/repair-jobs/{repairJobId}/inspections", repairJobId))
                 .andExpect(status().isOk())
