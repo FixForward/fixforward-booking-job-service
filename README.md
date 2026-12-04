@@ -263,7 +263,7 @@ The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`
 
 The status update, status-history row and outbox event are persisted in the same database transaction. This prevents a committed status transition from being separated from its event record by an application crash. Flyway V8 creates the `outbox_events` table.
 
-A scheduled relay polls unpublished rows and publishes persistent JSON messages to the shared topic exchange. A failed send leaves the row pending, records the attempt and error, and retries it on a later poll. The relay processes at most 100 events per poll. If the process stops after the broker accepts a message but before the row is marked published, the event can be delivered again; consumers must therefore be idempotent and deduplicate by `eventId`.
+A scheduled relay polls unpublished rows and publishes persistent JSON messages to the shared topic exchange. Publisher confirms and mandatory routing are enabled: the relay marks a row published only after a positive broker acknowledgement and verifies that the routing key reached at least one queue. A failed or unroutable send leaves the row pending, records the attempt and error, and retries it on a later poll. The relay processes at most 100 events per poll. If the process stops after the broker accepts a message but before the row is marked published, the event can be delivered again; consumers must therefore be idempotent and deduplicate by `eventId`.
 
 The relay interval is configurable with `OUTBOX_POLL_DELAY_MS` (default: 1000 ms). RabbitMQ connection settings use `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD`. The service declares the shared durable topic exchange; consuming services own their queues and bindings.
 
