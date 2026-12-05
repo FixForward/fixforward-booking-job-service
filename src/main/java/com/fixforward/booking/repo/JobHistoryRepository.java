@@ -1,0 +1,1 @@
+package com.fixforward.booking.repo; import com.fixforward.booking.domain.*; import org.springframework.data.jpa.repository.*; import java.util.*; public interface JobHistoryRepository extends JpaRepository<JobStatusHistory,UUID>{List<JobStatusHistory> findByJobIdOrderByChangedAtAsc(UUID id);}

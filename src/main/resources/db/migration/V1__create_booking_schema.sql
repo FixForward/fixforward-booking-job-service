@@ -1,0 +1,4 @@
+create table bookings(id uuid primary key,quotation_id uuid not null,repair_request_id uuid not null,customer_id uuid not null,provider_id uuid not null,appointment_at timestamp null,status varchar(30) not null,created_at timestamp not null,updated_at timestamp not null);
+create table repair_jobs(id uuid primary key,booking_id uuid not null references bookings(id) on delete cascade,technician_id uuid null,status varchar(30) not null,completed_at timestamp null);
+create table job_status_history(id uuid primary key,job_id uuid not null references repair_jobs(id) on delete cascade,status varchar(30) not null,changed_at timestamp not null,note varchar(500));
+create table inspection_records(id uuid primary key,job_id uuid not null references repair_jobs(id) on delete cascade,summary varchar(2000) not null,created_at timestamp not null);
