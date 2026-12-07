@@ -570,6 +570,7 @@ class BookingJobServiceApplicationTests {
                 .containsExactly("BOOKING_CONFIRMED", "TECHNICIAN_ASSIGNED", "TECHNICIAN_ON_THE_WAY");
         assertThat(history).allSatisfy(entry -> assertThat(entry.getChangedAt()).isNotNull());
 
+        UUID customerId = bookingRepository.findById(bookingId).orElseThrow().getCustomerId();
         var outboxEvents = outboxEventRepository.findAll().stream()
                 .filter(event -> event.getAggregateId().equals(repairJobId))
                 .toList();
@@ -586,6 +587,7 @@ class BookingJobServiceApplicationTests {
             assertThat(event.getPayload()).contains("\"schemaVersion\":1");
             assertThat(event.getPayload()).contains("\"repairJobId\":\"" + repairJobId + "\"");
             assertThat(event.getPayload()).contains("\"bookingId\":\"" + bookingId + "\"");
+            assertThat(event.getPayload()).contains("\"customerId\":\"" + customerId + "\"");
             assertThat(event.getPayload()).contains("\"previousStatus\":");
             assertThat(event.getPayload()).contains("\"newStatus\":");
             assertThat(event.getPublishedAt()).isNull();
