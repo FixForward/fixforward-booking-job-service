@@ -81,6 +81,7 @@ public class RepairJobService {
         RepairJobStatusChangedEvent event = RepairJobStatusChangedEvent.create(
                 savedRepairJob.getId(),
                 savedRepairJob.getBooking().getId(),
+                savedRepairJob.getBooking().getCustomerId(),
                 currentStatus.name(),
                 requestedStatus.name()
         );
