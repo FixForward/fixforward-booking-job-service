@@ -257,7 +257,7 @@ The service publishes the shared FixForward event `RepairJobStatusChanged` v1 wh
 | Event type | `RepairJobStatusChanged` |
 | Schema version | `1` |
 
-The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `previousStatus` and `newStatus`. The event ID is unique and is also used as the AMQP message ID so consumers can deduplicate redeliveries.
+The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `customerId`, `previousStatus` and `newStatus`. `customerId` is copied from the Booking aggregate and identifies the sole recipient for the initial Notification Service integration. It is a UUID owned by the customer identity domain; no cross-service lookup is performed. The event ID is unique and is also used as the AMQP message ID so consumers can deduplicate redeliveries.
 
 ### Transactional outbox
 
@@ -267,4 +267,4 @@ A scheduled relay polls unpublished rows and publishes persistent JSON messages 
 
 The relay interval is configurable with `OUTBOX_POLL_DELAY_MS` (default: 1000 ms). RabbitMQ connection settings use `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD`. The service declares the shared durable topic exchange; consuming services own their queues and bindings.
 
-This service does not create a Notification Service queue or perform notification delivery. That is covered by the later Notification Service integration task.
+The Notification Service owns a dedicated queue bound to this route. It persists one customer-only in-app `REPAIR_JOB_UPDATE` notification per event, deduplicating redeliveries by event ID. Provider, technician, admin and email notifications are outside this initial integration scope.
