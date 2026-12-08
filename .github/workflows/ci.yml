@@ -1,4 +1,5 @@
 name: Booking and Job Service CI
+# Executes unit tests and broker-backed outbox publisher integration tests.
 
 on:
   push:
