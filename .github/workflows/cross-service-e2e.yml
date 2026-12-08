@@ -8,42 +8,24 @@ on:
 
 jobs:
   booking-notification-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      rabbitmq:
-        image: rabbitmq:4-management
-        ports:
-          - 5672:5672
-        options: >-
-          --health-cmd "rabbitmq-diagnostics -q ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 12
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 12
+    # This job runs only on the dedicated Windows runner registered to this repository.
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 35
     steps:
       - name: Check out Booking and Job Service
         uses: actions/checkout@v4
         with:
           path: booking
+
       - name: Validate cross-repository checkout credential
+        shell: pwsh
         env:
           CROSS_REPO_READ_TOKEN: ${{ secrets.CROSS_REPO_READ_TOKEN }}
         run: |
-          if [ -z "$CROSS_REPO_READ_TOKEN" ]; then
-            echo "Missing repository secret CROSS_REPO_READ_TOKEN. Add a fine-grained PAT with read access to FixForward/fixforward-notification-service."
-            exit 1
-          fi
+          if ([string]::IsNullOrWhiteSpace($env:CROSS_REPO_READ_TOKEN)) {
+            throw "Missing repository secret CROSS_REPO_READ_TOKEN. It must have Contents: Read access to FixForward/fixforward-notification-service."
+          }
+
       - name: Check out Notification Service consumer branch
         uses: actions/checkout@v4
         with:
@@ -51,44 +33,94 @@ jobs:
           ref: feature/R6.12-repair-job-notification-consumer
           path: notification
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+
+      - name: Verify local toolchain and Docker engine
+        shell: pwsh
+        run: |
+          java -version
+          mvn -version
+          docker version
+          docker info | Out-Null
+
+      - name: Start isolated RabbitMQ and PostgreSQL containers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
+          docker run -d --name fixforward-e2e-rabbitmq -p 5672:5672 rabbitmq:4-management
+          docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
+
+          $rabbitReady = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            $status = docker inspect --format '{{.State.Health.Status}}' fixforward-e2e-rabbitmq 2>$null
+            if ($LASTEXITCODE -eq 0 -and $status -eq 'healthy') { $rabbitReady = $true; break }
+            $running = docker inspect --format '{{.State.Running}}' fixforward-e2e-rabbitmq 2>$null
+            if ($running -ne 'true') { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ container stopped unexpectedly.' }
+            Start-Sleep -Seconds 2
+          }
+          # rabbitmq:4-management may not define a healthcheck; fall back to broker diagnostics.
+          if (-not $rabbitReady) {
+            for ($i = 0; $i -lt 60; $i++) {
+              docker exec fixforward-e2e-rabbitmq rabbitmq-diagnostics -q ping *> $null
+              if ($LASTEXITCODE -eq 0) { $rabbitReady = $true; break }
+              Start-Sleep -Seconds 2
+            }
+          }
+          if (-not $rabbitReady) { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ did not become ready.' }
+
+          $postgresReady = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            docker exec fixforward-e2e-postgres pg_isready -U postgres *> $null
+            if ($LASTEXITCODE -eq 0) { $postgresReady = $true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $postgresReady) { docker logs fixforward-e2e-postgres; throw 'PostgreSQL did not become ready.' }
+
+          docker exec fixforward-e2e-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE booking_job_db'
+          docker exec fixforward-e2e-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE notification_db'
+
       - name: Build both services
-        run: |
-          mvn -B -ntp -f notification/pom.xml clean package -DskipTests
-          mvn -B -ntp -f booking/pom.xml clean package -DskipTests
-      - name: Create isolated service databases
+        shell: pwsh
         env:
-          PGPASSWORD: postgres
+          MAVEN_OPTS: -Xmx768m
         run: |
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE booking_job_db"
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE notification_db"
+          $ErrorActionPreference = 'Stop'
+          mvn -B -ntp -f notification/pom.xml clean package -DskipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Notification Service build failed.' }
+          mvn -B -ntp -f booking/pom.xml clean package -DskipTests
+          if ($LASTEXITCODE -ne 0) { throw 'Booking and Job Service build failed.' }
+
       - name: Start Notification Service with its real RabbitMQ consumer
+        shell: pwsh
         env:
           DB_URL: jdbc:postgresql://localhost:5432/notification_db
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: 5672
+          RABBITMQ_PORT: '5672'
           RABBITMQ_USERNAME: guest
           RABBITMQ_PASSWORD: guest
           RABBITMQ_LISTENER_AUTO_STARTUP: 'true'
           SERVER_PORT: '8081'
+          JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
-          java -jar notification/target/notification-service-0.0.1-SNAPSHOT.jar > /tmp/notification.log 2>&1 &
-          echo $! > /tmp/notification.pid
-          for attempt in $(seq 1 90); do
-            if curl --silent --fail http://localhost:8081/actuator/health > /dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          cat /tmp/notification.log
-          exit 1
-      - name: Start Booking Service and drive a real status transition
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          $process = Start-Process -FilePath java -ArgumentList @('-jar', 'notification/target/notification-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/notification.log' -RedirectStandardError 'logs/notification-error.log'
+          Set-Content -Path notification.pid -Value $process.Id
+          $ready = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            if ($process.HasExited) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service exited during startup.' }
+            try {
+              $health = Invoke-RestMethod -Uri 'http://localhost:8081/actuator/health' -TimeoutSec 3
+              if ($health.status -eq 'UP') { $ready = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service did not become healthy.' }
+
+      - name: Start Booking Service and verify the real cross-service event
+        shell: pwsh
         env:
           DB_URL: jdbc:postgresql://localhost:5432/booking_job_db
           DB_USERNAME: postgres
@@ -96,81 +128,106 @@ jobs:
           SPRING_FLYWAY_ENABLED: 'false'
           SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
           RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: 5672
+          RABBITMQ_PORT: '5672'
           RABBITMQ_USERNAME: guest
           RABBITMQ_PASSWORD: guest
           OUTBOX_POLL_DELAY_MS: '250'
           RABBITMQ_CONFIRM_TIMEOUT_MS: '5000'
+          JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
-          java -jar booking/target/booking-job-service-0.0.1-SNAPSHOT.jar > /tmp/booking.log 2>&1 &
-          echo $! > /tmp/booking.pid
+          $ErrorActionPreference = 'Stop'
+          $process = Start-Process -FilePath java -ArgumentList @('-jar', 'booking/target/booking-job-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/booking.log' -RedirectStandardError 'logs/booking-error.log'
+          Set-Content -Path booking.pid -Value $process.Id
 
-          for attempt in $(seq 1 90); do
-            if ! kill -0 "$(cat /tmp/booking.pid)" 2>/dev/null; then
-              cat /tmp/booking.log
-              exit 1
-            fi
-            if curl --silent --output /dev/null http://localhost:8080/api/v1/bookings; then
-              break
-            fi
-            sleep 2
-          done
+          $bookingReady = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            if ($process.HasExited) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service exited during startup.' }
+            try {
+              $tcp = [System.Net.Sockets.TcpClient]::new()
+              $connect = $tcp.BeginConnect('localhost', 8080, $null, $null)
+              $bookingReady = $connect.AsyncWaitHandle.WaitOne(1000) -and $tcp.Connected
+              $tcp.Close()
+              if ($bookingReady) { break }
+            } catch { }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $bookingReady) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service did not open port 8080.' }
 
-          CUSTOMER_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-          REPAIR_REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-          QUOTATION_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-          PROVIDER_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-          TECHNICIAN_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          $customerId = [guid]::NewGuid().ToString()
+          $repairRequestId = [guid]::NewGuid().ToString()
+          $quotationId = [guid]::NewGuid().ToString()
+          $providerId = [guid]::NewGuid().ToString()
+          $technicianId = [guid]::NewGuid().ToString()
 
-          BOOKING_RESPONSE=$(curl --silent --show-error --fail \
-            -H 'Content-Type: application/json' \
-            -d "{\"customerId\":\"$CUSTOMER_ID\",\"repairRequestId\":\"$REPAIR_REQUEST_ID\",\"quotationId\":\"$QUOTATION_ID\",\"providerId\":\"$PROVIDER_ID\"}" \
-            http://localhost:8080/api/v1/bookings)
-          BOOKING_ID=$(echo "$BOOKING_RESPONSE" | jq -r '.id')
-          test -n "$BOOKING_ID" && test "$BOOKING_ID" != "null"
+          $bookingBody = @{
+            customerId = $customerId
+            repairRequestId = $repairRequestId
+            quotationId = $quotationId
+            providerId = $providerId
+          } | ConvertTo-Json
+          $bookingResponse = Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/api/v1/bookings' -ContentType 'application/json' -Body $bookingBody
+          $bookingId = [string]$bookingResponse.id
+          if ([string]::IsNullOrWhiteSpace($bookingId)) { throw "Booking API did not return an id. Response: $($bookingResponse | ConvertTo-Json -Compress)" }
 
-          curl --silent --show-error --fail -X PUT \
-            -H 'Content-Type: application/json' \
-            -d "{\"technicianId\":\"$TECHNICIAN_ID\"}" \
-            "http://localhost:8080/api/v1/bookings/$BOOKING_ID/technician"
+          $assignBody = @{ technicianId = $technicianId } | ConvertTo-Json
+          Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/v1/bookings/$bookingId/technician" -ContentType 'application/json' -Body $assignBody | Out-Null
 
-          REPAIR_JOB_ID=""
-          for attempt in $(seq 1 20); do
-            REPAIR_JOB_ID=$(PGPASSWORD=postgres psql -h localhost -U postgres -d booking_job_db -Atc \
-              "SELECT id FROM repair_jobs WHERE booking_id='$BOOKING_ID'")
-            if [ -n "$REPAIR_JOB_ID" ]; then break; fi
-            sleep 1
-          done
-          test -n "$REPAIR_JOB_ID"
+          $repairJobId = ''
+          for ($i = 0; $i -lt 20; $i++) {
+            $repairJobId = (docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -Atc "SELECT id FROM repair_jobs WHERE booking_id='$bookingId'").Trim()
+            if ($LASTEXITCODE -ne 0) { throw 'Could not query Booking repair_jobs table.' }
+            if ($repairJobId) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $repairJobId) { throw "No repair job was created for booking $bookingId." }
 
-          curl --silent --show-error --fail -X PATCH \
-            -H 'Content-Type: application/json' \
-            -d '{"status":"TECHNICIAN_ASSIGNED"}' \
-            "http://localhost:8080/api/v1/repair-jobs/$REPAIR_JOB_ID/status"
+          $statusBody = @{ status = 'TECHNICIAN_ASSIGNED' } | ConvertTo-Json
+          Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/repair-jobs/$repairJobId/status" -ContentType 'application/json' -Body $statusBody | Out-Null
 
-          EVENT_ID=""
-          for attempt in $(seq 1 30); do
-            EVENT_ID=$(PGPASSWORD=postgres psql -h localhost -U postgres -d booking_job_db -Atc \
-              "SELECT event_id FROM outbox_events WHERE aggregate_id='$REPAIR_JOB_ID' AND published_at IS NOT NULL ORDER BY occurred_at DESC LIMIT 1")
-            if [ -n "$EVENT_ID" ]; then break; fi
-            sleep 1
-          done
-          test -n "$EVENT_ID"
+          $eventId = ''
+          for ($i = 0; $i -lt 30; $i++) {
+            $eventId = (docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -Atc "SELECT event_id FROM outbox_events WHERE aggregate_id='$repairJobId' AND published_at IS NOT NULL ORDER BY occurred_at DESC LIMIT 1").Trim()
+            if ($LASTEXITCODE -ne 0) { throw 'Could not query Booking outbox_events table.' }
+            if ($eventId) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $eventId) { throw "No published outbox event found for repair job $repairJobId." }
 
-          NOTIFICATION_COUNT=0
-          for attempt in $(seq 1 30); do
-            NOTIFICATION_COUNT=$(PGPASSWORD=postgres psql -h localhost -U postgres -d notification_db -Atc \
-              "SELECT count(*) FROM notifications WHERE source_event_id='$EVENT_ID' AND recipient_id='$CUSTOMER_ID' AND correlation_id='$BOOKING_ID' AND recipient_type='CUSTOMER' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'")
-            if [ "$NOTIFICATION_COUNT" = "1" ]; then break; fi
-            sleep 1
-          done
+          $notificationCount = '0'
+          for ($i = 0; $i -lt 30; $i++) {
+            $notificationCount = (docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -Atc "SELECT count(*) FROM notifications WHERE source_event_id='$eventId' AND recipient_id='$customerId' AND correlation_id='$bookingId' AND recipient_type='CUSTOMER' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'").Trim()
+            if ($LASTEXITCODE -ne 0) { throw 'Could not query Notification notifications table.' }
+            if ($notificationCount -eq '1') { break }
+            Start-Sleep -Seconds 1
+          }
 
-          if [ "$NOTIFICATION_COUNT" != "1" ]; then
-            echo "Expected exactly one customer in-app notification for event $EVENT_ID; got $NOTIFICATION_COUNT"
-            cat /tmp/booking.log
-            cat /tmp/notification.log
-            exit 1
-          fi
+          if ($notificationCount -ne '1') {
+            Write-Host "Expected exactly one customer in-app notification for event $eventId; got $notificationCount"
+            Get-Content logs/booking.log,logs/booking-error.log,logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
+            throw 'Booking-to-Notification cross-service assertion failed.'
+          }
 
-          echo "Cross-service E2E passed: Booking transition -> transactional outbox -> RabbitMQ -> Notification consumer -> one persisted customer notification."
-          echo "bookingId=$BOOKING_ID repairJobId=$REPAIR_JOB_ID eventId=$EVENT_ID customerId=$CUSTOMER_ID"
+          Write-Host 'Cross-service E2E passed: Booking transition -> transactional outbox -> RabbitMQ -> Notification consumer -> one persisted customer notification.'
+          Write-Host "bookingId=$bookingId repairJobId=$repairJobId eventId=$eventId customerId=$customerId"
+
+      - name: Upload service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: booking-notification-e2e-logs
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Stop services and remove test containers
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($pidFile in @('booking.pid', 'notification.pid')) {
+            if (Test-Path $pidFile) {
+              $servicePid = [int](Get-Content $pidFile)
+              Stop-Process -Id $servicePid -Force -ErrorAction SilentlyContinue
+              Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+            }
+          }
+          docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
