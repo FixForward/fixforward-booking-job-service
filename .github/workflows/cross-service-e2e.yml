@@ -152,6 +152,7 @@ jobs:
           RABBITMQ_PASSWORD: guest
           OUTBOX_POLL_DELAY_MS: '250'
           RABBITMQ_CONFIRM_TIMEOUT_MS: '5000'
+          LOGGING_LEVEL_COM_FIXFORWARD_BOOKINGJOB_MESSAGING_OUTBOXPUBLISHER: DEBUG
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
           $ErrorActionPreference = 'Stop'
