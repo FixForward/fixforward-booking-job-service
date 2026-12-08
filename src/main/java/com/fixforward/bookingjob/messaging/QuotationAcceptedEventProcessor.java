@@ -39,12 +39,6 @@ public class QuotationAcceptedEventProcessor {
             return;
         }
 
-        // A booking may already exist if a previous delivery committed but its acknowledgement was lost.
-        if (bookingRepository.existsByQuotationId(event.quotationId())) {
-            inboxRepository.save(new ProcessedQuotationEvent(event.eventId(), event.quotationId()));
-            return;
-        }
-
         final QuotationAcceptedSnapshot snapshot;
         try {
             snapshot = quotationSnapshotClient.getAcceptedSnapshot(event.quotationId());
@@ -61,6 +55,7 @@ public class QuotationAcceptedEventProcessor {
                     "QuotationAccepted event does not match an authoritative accepted quotation");
         }
 
+        // Existing booking lookup occurs only after the event has been checked against the canonical snapshot.
         bookingService.createBookingFromAcceptedQuotation(snapshot);
         inboxRepository.save(new ProcessedQuotationEvent(event.eventId(), event.quotationId()));
     }
