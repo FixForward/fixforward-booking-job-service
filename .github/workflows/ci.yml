@@ -12,6 +12,17 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      rabbitmq:
+        image: rabbitmq:4-management
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java 21
@@ -20,5 +31,5 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Run tests
+      - name: Run unit and RabbitMQ integration tests
         run: bash ./mvnw --batch-mode --no-transfer-progress clean verify
