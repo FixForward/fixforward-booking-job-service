@@ -47,8 +47,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
-          docker run -d --name fixforward-e2e-rabbitmq -p 5672:5672 rabbitmq:4-management
-          docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
+          docker run -d --name fixforward-e2e-rabbitmq -p 5673:5672 rabbitmq:4-management
+          docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
 
           $rabbitReady = $false
           for ($i = 0; $i -lt 60; $i++) {
@@ -93,11 +93,11 @@ jobs:
       - name: Start Notification Service with its real RabbitMQ consumer
         shell: pwsh
         env:
-          DB_URL: jdbc:postgresql://localhost:5432/notification_db
+          DB_URL: jdbc:postgresql://localhost:5433/notification_db
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: '5672'
+          RABBITMQ_PORT: '5673'
           RABBITMQ_USERNAME: guest
           RABBITMQ_PASSWORD: guest
           RABBITMQ_LISTENER_AUTO_STARTUP: 'true'
@@ -122,13 +122,13 @@ jobs:
       - name: Start Booking Service and verify the real cross-service event
         shell: pwsh
         env:
-          DB_URL: jdbc:postgresql://localhost:5432/booking_job_db
+          DB_URL: jdbc:postgresql://localhost:5433/booking_job_db
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           SPRING_FLYWAY_ENABLED: 'false'
           SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
           RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: '5672'
+          RABBITMQ_PORT: '5673'
           RABBITMQ_USERNAME: guest
           RABBITMQ_PASSWORD: guest
           OUTBOX_POLL_DELAY_MS: '250'
