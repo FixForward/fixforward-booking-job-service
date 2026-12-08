@@ -107,7 +107,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path logs | Out-Null
-          $process = Start-Process -FilePath java -ArgumentList @('-jar', 'notification/target/notification-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/notification.log' -RedirectStandardError 'logs/notification-error.log'
+          # Pass the listener switch as a command-line property as well as environment configuration.
+          # This prevents a stale/default application property from silently leaving the listener stopped.
+          $process = Start-Process -FilePath java -ArgumentList @('-jar', 'notification/target/notification-service-0.0.1-SNAPSHOT.jar', '--spring.rabbitmq.listener.simple.auto-startup=true', '--logging.level.org.springframework.amqp.rabbit.listener=DEBUG') -PassThru -RedirectStandardOutput 'logs/notification.log' -RedirectStandardError 'logs/notification-error.log'
           Set-Content -Path notification.pid -Value $process.Id
           $ready = $false
           for ($i = 0; $i -lt 90; $i++) {
@@ -120,22 +122,28 @@ jobs:
           }
           if (-not $ready) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service did not become healthy.' }
 
-          # Confirm the repair-job listener is actually registered before producing an event.
+          # Verify the exact queue has an active consumer in the root vhost.
+          # list_consumers output is not used as a loose substring match: the queue
+          # can exist and be bound while its listener container is stopped.
           $consumerReady = $false
-          for ($i = 0; $i -lt 30; $i++) {
-            $consumers = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers -q
-            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ consumers.' }
-            if (($consumers | Out-String) -match 'fixforward.notification-service.repair-job-status') {
+          for ($i = 0; $i -lt 60; $i++) {
+            $queueState = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / -q name consumers
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ queue consumers.' }
+            $queueLine = @($queueState | Where-Object { $_ -match '^fixforward\.notification-service\.repair-job-status\s+\d+$' }) | Select-Object -First 1
+            if ($queueLine -and [int](($queueLine -split '\s+')[-1]) -gt 0) {
               $consumerReady = $true
               break
             }
             Start-Sleep -Seconds 1
           }
           if (-not $consumerReady) {
-            Write-Host 'RabbitMQ consumers registered:'
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers
+            Write-Host 'RabbitMQ queues and consumer counts:'
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
+            Write-Host 'RabbitMQ consumers:'
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers -p /
+            Write-Host 'Notification application logs:'
             Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
-            throw 'Notification repair-job RabbitMQ listener did not register a consumer.'
+            throw 'Notification repair-job queue has no active RabbitMQ consumer after explicit listener startup.'
           }
 
       - name: Start Booking Service and verify the real cross-service event
