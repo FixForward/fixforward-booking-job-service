@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - develop
+      - feature/R6.1-spring-boot-application
 
 jobs:
   test:
