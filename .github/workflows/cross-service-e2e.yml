@@ -46,6 +46,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          Remove-Item 'logs/*' -Force -ErrorAction SilentlyContinue
           docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
           docker run -d --name fixforward-e2e-rabbitmq -p 5673:5672 rabbitmq:4-management
           docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
@@ -247,10 +249,18 @@ jobs:
           }
           Write-Host "Outbox publication state: $publishedOutboxRow"
           Write-Host "Published outbox event details:"
-          docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT event_id, aggregate_id, routing_key, published_at, publish_attempts, payload FROM outbox_events WHERE event_id='$eventId'"
+          $eventDetails = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -F '|' -c "SELECT event_id, aggregate_id, routing_key, published_at, publish_attempts, payload FROM outbox_events WHERE event_id='$eventId'"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read published event details for $eventId." }
+          Write-Host ($eventDetails | Out-String)
+          if (-not ($eventDetails -join '').Contains('repair-job.status-changed.v1')) {
+            throw "Outbox event $eventId does not contain the expected repair-job.status-changed.v1 route."
+          }
           Write-Host 'RabbitMQ queue and binding state immediately after publication:'
-          docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
-          docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key
+          $queueDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers 2>&1
+          Write-Host ($queueDiagnostics | Out-String)
+          $bindingDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key 2>&1
+          Write-Host ($bindingDiagnostics | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ bindings after event publication.' }
           if (($publishedOutboxRow -split '\|', 3)[0] -eq 'PENDING') {
             Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
             throw "Outbox event $eventId was not published within 60 seconds. attempts=$($publicationParts[1]); last_error=$($publicationParts[2])"
@@ -271,9 +281,11 @@ jobs:
             Write-Host 'Notification rows matching this event:'
             docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c "SELECT * FROM notifications WHERE source_event_id='$eventId'"
             Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers):'
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
+            $queueDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers 2>&1
+            Write-Host ($queueDiagnostics | Out-String)
             Write-Host 'RabbitMQ bindings:'
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key
+            $bindingDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key 2>&1
+            Write-Host ($bindingDiagnostics | Out-String)
             Write-Host 'Notification consumer logs:'
             Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
             Write-Host 'Booking outbox payload and route:'
