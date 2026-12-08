@@ -1,15 +1,13 @@
 package com.fixforward.bookingjob.booking;
 
-import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
 import java.util.UUID;
 
 @RestController
@@ -22,16 +20,13 @@ public class BookingController {
         this.bookingService = bookingService;
     }
 
+    /**
+     * Booking creation is driven exclusively by the validated QuotationAccepted.v1 event.
+     * Caller-supplied identifiers are not a trusted booking source.
+     */
     @PostMapping
-    public ResponseEntity<BookingResponse> createBooking(
-            @Valid @RequestBody BookingCreationRequest request
-    ) {
-        Booking booking = bookingService.createBooking(request);
-        BookingResponse response = BookingResponse.from(booking);
-
-        return ResponseEntity
-                .created(URI.create("/api/v1/bookings/" + booking.getId()))
-                .body(response);
+    public ResponseEntity<Void> createBooking() {
+        return ResponseEntity.status(HttpStatus.GONE).build();
     }
 
     @PutMapping("/{bookingId}/appointment")
