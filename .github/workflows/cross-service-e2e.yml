@@ -1,0 +1,167 @@
+name: Booking to Notification Cross-Service E2E
+
+on:
+  push:
+    branches:
+      - feature/R6.1-spring-boot-application
+  workflow_dispatch:
+
+jobs:
+  booking-notification-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      rabbitmq:
+        image: rabbitmq:4-management
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out Booking and Job Service
+        uses: actions/checkout@v4
+        with:
+          path: booking
+      - name: Check out Notification Service consumer branch
+        uses: actions/checkout@v4
+        with:
+          repository: FixForward/fixforward-notification-service
+          ref: feature/R6.12-repair-job-notification-consumer
+          path: notification
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build both services
+        run: |
+          mvn -B -ntp -f notification/pom.xml clean package -DskipTests
+          mvn -B -ntp -f booking/pom.xml clean package -DskipTests
+      - name: Create isolated service databases
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE booking_job_db"
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE notification_db"
+      - name: Start Notification Service with its real RabbitMQ consumer
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/notification_db
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          RABBITMQ_HOST: localhost
+          RABBITMQ_PORT: 5672
+          RABBITMQ_USERNAME: guest
+          RABBITMQ_PASSWORD: guest
+          RABBITMQ_LISTENER_AUTO_STARTUP: 'true'
+          SERVER_PORT: '8081'
+        run: |
+          java -jar notification/target/notification-service-0.0.1-SNAPSHOT.jar > /tmp/notification.log 2>&1 &
+          echo $! > /tmp/notification.pid
+          for attempt in $(seq 1 90); do
+            if curl --silent --fail http://localhost:8081/actuator/health > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/notification.log
+          exit 1
+      - name: Start Booking Service and drive a real status transition
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/booking_job_db
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          SPRING_FLYWAY_ENABLED: 'false'
+          SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
+          RABBITMQ_HOST: localhost
+          RABBITMQ_PORT: 5672
+          RABBITMQ_USERNAME: guest
+          RABBITMQ_PASSWORD: guest
+          OUTBOX_POLL_DELAY_MS: '250'
+          RABBITMQ_CONFIRM_TIMEOUT_MS: '5000'
+        run: |
+          java -jar booking/target/booking-job-service-0.0.1-SNAPSHOT.jar > /tmp/booking.log 2>&1 &
+          echo $! > /tmp/booking.pid
+
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$(cat /tmp/booking.pid)" 2>/dev/null; then
+              cat /tmp/booking.log
+              exit 1
+            fi
+            if curl --silent --output /dev/null http://localhost:8080/api/v1/bookings; then
+              break
+            fi
+            sleep 2
+          done
+
+          CUSTOMER_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          REPAIR_REQUEST_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          QUOTATION_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          PROVIDER_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          TECHNICIAN_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+
+          BOOKING_RESPONSE=$(curl --silent --show-error --fail \
+            -H 'Content-Type: application/json' \
+            -d "{\"customerId\":\"$CUSTOMER_ID\",\"repairRequestId\":\"$REPAIR_REQUEST_ID\",\"quotationId\":\"$QUOTATION_ID\",\"providerId\":\"$PROVIDER_ID\"}" \
+            http://localhost:8080/api/v1/bookings)
+          BOOKING_ID=$(echo "$BOOKING_RESPONSE" | jq -r '.id')
+          test -n "$BOOKING_ID" && test "$BOOKING_ID" != "null"
+
+          curl --silent --show-error --fail -X PUT \
+            -H 'Content-Type: application/json' \
+            -d "{\"technicianId\":\"$TECHNICIAN_ID\"}" \
+            "http://localhost:8080/api/v1/bookings/$BOOKING_ID/technician"
+
+          REPAIR_JOB_ID=""
+          for attempt in $(seq 1 20); do
+            REPAIR_JOB_ID=$(PGPASSWORD=postgres psql -h localhost -U postgres -d booking_job_db -Atc \
+              "SELECT id FROM repair_jobs WHERE booking_id='$BOOKING_ID'")
+            if [ -n "$REPAIR_JOB_ID" ]; then break; fi
+            sleep 1
+          done
+          test -n "$REPAIR_JOB_ID"
+
+          curl --silent --show-error --fail -X PATCH \
+            -H 'Content-Type: application/json' \
+            -d '{"status":"TECHNICIAN_ASSIGNED"}' \
+            "http://localhost:8080/api/v1/repair-jobs/$REPAIR_JOB_ID/status"
+
+          EVENT_ID=""
+          for attempt in $(seq 1 30); do
+            EVENT_ID=$(PGPASSWORD=postgres psql -h localhost -U postgres -d booking_job_db -Atc \
+              "SELECT event_id FROM outbox_events WHERE aggregate_id='$REPAIR_JOB_ID' AND published_at IS NOT NULL ORDER BY occurred_at DESC LIMIT 1")
+            if [ -n "$EVENT_ID" ]; then break; fi
+            sleep 1
+          done
+          test -n "$EVENT_ID"
+
+          NOTIFICATION_COUNT=0
+          for attempt in $(seq 1 30); do
+            NOTIFICATION_COUNT=$(PGPASSWORD=postgres psql -h localhost -U postgres -d notification_db -Atc \
+              "SELECT count(*) FROM notifications WHERE source_event_id='$EVENT_ID' AND recipient_id='$CUSTOMER_ID' AND correlation_id='$BOOKING_ID' AND recipient_type='CUSTOMER' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'")
+            if [ "$NOTIFICATION_COUNT" = "1" ]; then break; fi
+            sleep 1
+          done
+
+          if [ "$NOTIFICATION_COUNT" != "1" ]; then
+            echo "Expected exactly one customer in-app notification for event $EVENT_ID; got $NOTIFICATION_COUNT"
+            cat /tmp/booking.log
+            cat /tmp/notification.log
+            exit 1
+          fi
+
+          echo "Cross-service E2E passed: Booking transition -> transactional outbox -> RabbitMQ -> Notification consumer -> one persisted customer notification."
+          echo "bookingId=$BOOKING_ID repairJobId=$REPAIR_JOB_ID eventId=$EVENT_ID customerId=$CUSTOMER_ID"
