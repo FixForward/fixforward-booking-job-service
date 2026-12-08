@@ -17,12 +17,12 @@ public class QuotationSnapshotClient {
     private final String clientId;
     private final String clientSecret;
 
-    public QuotationSnapshotClient(RestClient.Builder builder,
+    public QuotationSnapshotClient(
             @Value("${booking.identity.token-uri:http://localhost:8080/oauth2/token}") String tokenUri,
             @Value("${booking.quotation-service.base-url:http://localhost:8085}") String quotationServiceBaseUrl,
             @Value("${booking.oauth2.client-id:}") String clientId,
             @Value("${booking.oauth2.client-secret:}") String clientSecret) {
-        this.restClient = builder.build();
+        this.restClient = RestClient.create();
         this.tokenUri = tokenUri;
         this.quotationServiceBaseUrl = quotationServiceBaseUrl;
         this.clientId = clientId;
