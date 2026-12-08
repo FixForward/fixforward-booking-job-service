@@ -221,11 +221,25 @@ jobs:
             Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
             throw "No outbox event was created for repair job $repairJobId."
           }
-          Write-Host "Outbox row: $outboxRow"
-          $outboxParts = $outboxRow -split '\|', 4
-          $eventId = $outboxParts[0]
-          if ($outboxParts[1] -eq 'PENDING') {
-            throw "Outbox event $eventId exists but is not published. attempts=$($outboxParts[2]); last_error=$($outboxParts[3])"
+
+          # Capture the event ID once, then allow the scheduled outbox relay time to publish it.
+          # A newly committed row can legitimately be observed before the next scheduler poll.
+          $eventId = ($outboxRow -split '\|', 4)[0]
+          $publishedOutboxRow = ''
+          for ($i = 0; $i -lt 60; $i++) {
+            $queryOutput = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -F '|' -c "SELECT COALESCE(published_at::text, 'PENDING'), publish_attempts, COALESCE(last_error, '') FROM outbox_events WHERE event_id='$eventId'"
+            $queryExitCode = $LASTEXITCODE
+            $publishedOutboxRow = ($queryOutput | Out-String).Trim()
+            if ($queryExitCode -ne 0) { throw "Could not query outbox publication state for event $eventId." }
+            if (-not $publishedOutboxRow) { throw "Outbox event $eventId disappeared before publication." }
+            $publicationParts = $publishedOutboxRow -split '\|', 3
+            if ($publicationParts[0] -ne 'PENDING') { break }
+            Start-Sleep -Seconds 1
+          }
+          Write-Host "Outbox publication state: $publishedOutboxRow"
+          if (($publishedOutboxRow -split '\|', 3)[0] -eq 'PENDING') {
+            Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
+            throw "Outbox event $eventId was not published within 60 seconds. attempts=$($publicationParts[1]); last_error=$($publicationParts[2])"
           }
 
           $notificationCount = '0'
