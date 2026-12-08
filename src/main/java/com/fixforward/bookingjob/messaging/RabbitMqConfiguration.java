@@ -8,6 +8,7 @@ import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 @Configuration(proxyBeanMethods = false)
 public class RabbitMqConfiguration {
@@ -37,7 +38,8 @@ public class RabbitMqConfiguration {
     }
 
     @Bean
-    public Binding quotationAcceptedBinding(Queue quotationAcceptedQueue, TopicExchange fixforwardEventsExchange) {
+    public Binding quotationAcceptedBinding(@Qualifier("quotationAcceptedQueue") Queue quotationAcceptedQueue,
+            @Qualifier("fixforwardEventsExchange") TopicExchange fixforwardEventsExchange) {
         return BindingBuilder.bind(quotationAcceptedQueue)
                 .to(fixforwardEventsExchange).with(QUOTATION_ACCEPTED_ROUTING_KEY);
     }
@@ -49,7 +51,8 @@ public class RabbitMqConfiguration {
 
     @Bean
     public Binding quotationAcceptedDeadLetterBinding(
-            Queue quotationAcceptedDeadLetterQueue, DirectExchange fixforwardEventsDeadLetterExchange) {
+            @Qualifier("quotationAcceptedDeadLetterQueue") Queue quotationAcceptedDeadLetterQueue,
+            @Qualifier("fixforwardEventsDeadLetterExchange") DirectExchange fixforwardEventsDeadLetterExchange) {
         return BindingBuilder.bind(quotationAcceptedDeadLetterQueue)
                 .to(fixforwardEventsDeadLetterExchange).with(QUOTATION_ACCEPTED_DLQ_ROUTING_KEY);
     }
