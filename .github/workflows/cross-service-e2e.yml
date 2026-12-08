@@ -96,6 +96,7 @@ jobs:
           DB_PASSWORD: postgres
           SPRING_FLYWAY_ENABLED: 'false'
           SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
+          SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: 'true'
           RABBITMQ_HOST: localhost
           RABBITMQ_PORT: '5673'
           RABBITMQ_USERNAME: guest
