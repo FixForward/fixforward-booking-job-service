@@ -233,6 +233,12 @@ jobs:
 
           if ($notificationCount -ne '1') {
             Write-Host "Expected exactly one customer in-app notification for event $eventId; got $notificationCount"
+            Write-Host 'Notification rows matching this event:'
+            docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c "SELECT * FROM notifications WHERE source_event_id='$eventId'"
+            Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers):'
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
+            Write-Host 'Booking outbox payload:'
+            docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT payload FROM outbox_events WHERE event_id='$eventId'"
             Get-Content logs/booking.log,logs/booking-error.log,logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
             throw 'Booking-to-Notification cross-service assertion failed.'
           }
