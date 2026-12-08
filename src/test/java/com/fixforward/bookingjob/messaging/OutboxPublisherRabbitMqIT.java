@@ -54,7 +54,7 @@ class OutboxPublisherRabbitMqIT {
         String routingKey = "repair-job.status-changed.v1";
         String queueName = "booking-job-outbox-it-" + UUID.randomUUID();
 
-        rabbitAdmin.declareQueue(new Queue(queueName, false, false, true));
+        rabbitAdmin.declareQueue(new Queue(queueName, true, true, true));
         rabbitAdmin.declareBinding(new Binding(
                 queueName,
                 Binding.DestinationType.QUEUE,
