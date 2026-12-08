@@ -49,7 +49,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path logs | Out-Null
           Remove-Item 'logs/*' -Force -ErrorAction SilentlyContinue
           docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
-          docker run -d --name fixforward-e2e-rabbitmq -p 5673:5672 rabbitmq:4-management
+          docker run -d --name fixforward-e2e-rabbitmq -p 5673:5672 -p 15673:15672 rabbitmq:4-management
           docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
 
           $rabbitReady = $false
@@ -255,12 +255,15 @@ jobs:
           if (-not ($eventDetails -join '').Contains('repair-job.status-changed.v1')) {
             throw "Outbox event $eventId does not contain the expected repair-job.status-changed.v1 route."
           }
+          # Use the RabbitMQ management HTTP API for bounded diagnostics. rabbitmqctl
+          # can block on the Windows self-hosted runner even when AMQP is healthy.
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           Write-Host 'RabbitMQ queue and binding state immediately after publication:'
-          $queueDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers 2>&1
-          Write-Host ($queueDiagnostics | Out-String)
-          $bindingDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key 2>&1
-          Write-Host ($bindingDiagnostics | Out-String)
-          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ bindings after event publication.' }
+          $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F' -TimeoutSec 10
+          $queueDiagnostics | Select-Object name,messages,messages_ready,messages_unacknowledged,consumers | Format-Table | Out-String | Write-Host
+          $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/bindings/%2F/e/fixforward.events' -TimeoutSec 10
+          $bindingDiagnostics | Select-Object source,destination,destination_type,routing_key | Format-Table | Out-String | Write-Host
           if (($publishedOutboxRow -split '\|', 3)[0] -eq 'PENDING') {
             Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
             throw "Outbox event $eventId was not published within 60 seconds. attempts=$($publicationParts[1]); last_error=$($publicationParts[2])"
@@ -280,12 +283,14 @@ jobs:
             Write-Host "Expected exactly one customer in-app notification for event $eventId; got $notificationCount"
             Write-Host 'Notification rows matching this event:'
             docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c "SELECT * FROM notifications WHERE source_event_id='$eventId'"
-            Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers):'
-            $queueDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers 2>&1
-            Write-Host ($queueDiagnostics | Out-String)
-            Write-Host 'RabbitMQ bindings:'
-            $bindingDiagnostics = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key 2>&1
-            Write-Host ($bindingDiagnostics | Out-String)
+            Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers), including dead-letter queue:'
+            try {
+              $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F' -TimeoutSec 10
+              $queueDiagnostics | Select-Object name,messages,messages_ready,messages_unacknowledged,consumers | Format-Table | Out-String | Write-Host
+              Write-Host 'RabbitMQ bindings:'
+              $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/bindings/%2F/e/fixforward.events' -TimeoutSec 10
+              $bindingDiagnostics | Select-Object source,destination,destination_type,routing_key | Format-Table | Out-String | Write-Host
+            } catch { Write-Host "RabbitMQ management diagnostics failed: $($_.Exception.Message)" }
             Write-Host 'Notification consumer logs:'
             Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
             Write-Host 'Booking outbox payload and route:'
