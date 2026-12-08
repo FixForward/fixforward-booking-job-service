@@ -6,6 +6,7 @@ import com.fixforward.bookingjob.quotation.QuotationAcceptedSnapshot;
 import com.fixforward.bookingjob.quotation.QuotationSnapshotClient;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
