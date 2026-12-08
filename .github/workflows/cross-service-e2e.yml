@@ -156,6 +156,7 @@ jobs:
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
           $ErrorActionPreference = 'Stop'
+          Start-Transcript -Path 'logs/e2e-transcript.log' -Append
           $process = Start-Process -FilePath java -ArgumentList @('-jar', 'booking/target/booking-job-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/booking.log' -RedirectStandardError 'logs/booking-error.log'
           Set-Content -Path booking.pid -Value $process.Id
 
@@ -237,6 +238,11 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Write-Host "Outbox publication state: $publishedOutboxRow"
+          Write-Host "Published outbox event details:"
+          docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT event_id, aggregate_id, routing_key, published_at, publish_attempts, payload FROM outbox_events WHERE event_id='$eventId'"
+          Write-Host 'RabbitMQ queue and binding state immediately after publication:'
+          docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
+          docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key
           if (($publishedOutboxRow -split '\|', 3)[0] -eq 'PENDING') {
             Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
             throw "Outbox event $eventId was not published within 60 seconds. attempts=$($publicationParts[1]); last_error=$($publicationParts[2])"
@@ -257,7 +263,13 @@ jobs:
             Write-Host 'Notification rows matching this event:'
             docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c "SELECT * FROM notifications WHERE source_event_id='$eventId'"
             Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers):'
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
+            Write-Host 'RabbitMQ bindings:'
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_bindings -p / source_name destination_name routing_key
+            Write-Host 'Notification consumer logs:'
+            Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
+            Write-Host 'Booking outbox payload and route:'
+            docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT event_id, routing_key, payload FROM outbox_events WHERE event_id='$eventId'"
             Write-Host 'Booking outbox payload:'
             docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT payload FROM outbox_events WHERE event_id='$eventId'"
             Get-Content logs/booking.log,logs/booking-error.log,logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
@@ -266,6 +278,7 @@ jobs:
 
           Write-Host 'Cross-service E2E passed: Booking transition -> transactional outbox -> RabbitMQ -> Notification consumer -> one persisted customer notification.'
           Write-Host "bookingId=$bookingId repairJobId=$repairJobId eventId=$eventId customerId=$customerId"
+          Stop-Transcript
 
       - name: Upload service logs
         if: always()
