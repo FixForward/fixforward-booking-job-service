@@ -101,6 +101,7 @@ jobs:
           RABBITMQ_USERNAME: guest
           RABBITMQ_PASSWORD: guest
           RABBITMQ_LISTENER_AUTO_STARTUP: 'true'
+          SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: 'true'
           SERVER_PORT: '8081'
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
@@ -118,6 +119,24 @@ jobs:
             Start-Sleep -Seconds 2
           }
           if (-not $ready) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service did not become healthy.' }
+
+          # Confirm the repair-job listener is actually registered before producing an event.
+          $consumerReady = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            $consumers = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers -q
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ consumers.' }
+            if (($consumers | Out-String) -match 'fixforward.notification-service.repair-job-status') {
+              $consumerReady = $true
+              break
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $consumerReady) {
+            Write-Host 'RabbitMQ consumers registered:'
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers
+            Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
+            throw 'Notification repair-job RabbitMQ listener did not register a consumer.'
+          }
 
       - name: Start Booking Service and verify the real cross-service event
         shell: pwsh
