@@ -52,23 +52,19 @@ jobs:
           docker run -d --name fixforward-e2e-rabbitmq -p 5673:5672 -p 15673:15672 rabbitmq:4-management
           docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
 
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           $rabbitReady = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            $status = docker inspect --format '{{.State.Health.Status}}' fixforward-e2e-rabbitmq 2>$null
-            if ($LASTEXITCODE -eq 0 -and $status -eq 'healthy') { $rabbitReady = $true; break }
+          for ($i = 0; $i -lt 90; $i++) {
+            try {
+              $overview = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/overview' -TimeoutSec 3
+              if ($overview.rabbitmq_version) { $rabbitReady = $true; break }
+            } catch { }
             $running = docker inspect --format '{{.State.Running}}' fixforward-e2e-rabbitmq 2>$null
             if ($running -ne 'true') { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ container stopped unexpectedly.' }
             Start-Sleep -Seconds 2
           }
-          # rabbitmq:4-management may not define a healthcheck; fall back to broker diagnostics.
-          if (-not $rabbitReady) {
-            for ($i = 0; $i -lt 60; $i++) {
-              docker exec fixforward-e2e-rabbitmq rabbitmq-diagnostics -q ping *> $null
-              if ($LASTEXITCODE -eq 0) { $rabbitReady = $true; break }
-              Start-Sleep -Seconds 2
-            }
-          }
-          if (-not $rabbitReady) { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ did not become ready.' }
+          if (-not $rabbitReady) { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ management API did not become ready.' }
 
           $postgresReady = $false
           for ($i = 0; $i -lt 60; $i++) {
@@ -151,15 +147,17 @@ jobs:
 
           $consumerReady = $false
           for ($i = 0; $i -lt 60; $i++) {
-            $queueState = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / -q name consumers
-            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ queue consumers.' }
-            $queueLine = @($queueState | Where-Object { $_ -match '^fixforward\.notification-service\.repair-job-status\s+\d+$' }) | Select-Object -First 1
-            if ($queueLine -and [int](($queueLine -split '\s+')[-1]) -gt 0) { $consumerReady = $true; break }
+            try {
+              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F/fixforward.notification-service.repair-job-status' -TimeoutSec 5
+              if ([int]$queueInfo.consumers -gt 0) { $consumerReady = $true; break }
+            } catch { }
             Start-Sleep -Seconds 1
           }
           if (-not $consumerReady) {
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers -p /
+            try {
+              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F/fixforward.notification-service.repair-job-status' -TimeoutSec 5
+              Write-Host ($queueInfo | ConvertTo-Json -Depth 8)
+            } catch { Write-Host "RabbitMQ queue diagnostics failed: $($_.Exception.Message)" }
             Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
             throw 'Notification repair-job queue has no active RabbitMQ consumer.'
           }
