@@ -92,62 +92,6 @@ jobs:
           mvn -B -ntp -f booking/pom.xml clean package -DskipTests
           if ($LASTEXITCODE -ne 0) { throw 'Booking and Job Service build failed.' }
 
-      - name: Start Notification Service with its real RabbitMQ consumer
-        shell: pwsh
-        env:
-          DB_URL: jdbc:postgresql://localhost:5433/notification_db
-          DB_USERNAME: postgres
-          DB_PASSWORD: postgres
-          RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: '5673'
-          RABBITMQ_USERNAME: guest
-          RABBITMQ_PASSWORD: guest
-          RABBITMQ_LISTENER_AUTO_STARTUP: 'true'
-          SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: 'true'
-          SERVER_PORT: '8081'
-          JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path logs | Out-Null
-          # Pass the listener switch as a command-line property as well as environment configuration.
-          # This prevents a stale/default application property from silently leaving the listener stopped.
-          $process = Start-Process -FilePath java -ArgumentList @('-jar', 'notification/target/notification-service-0.0.1-SNAPSHOT.jar', '--spring.rabbitmq.listener.simple.auto-startup=true', '--logging.level.org.springframework.amqp.rabbit.listener=DEBUG') -PassThru -RedirectStandardOutput 'logs/notification.log' -RedirectStandardError 'logs/notification-error.log'
-          Set-Content -Path notification.pid -Value $process.Id
-          $ready = $false
-          for ($i = 0; $i -lt 90; $i++) {
-            if ($process.HasExited) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service exited during startup.' }
-            try {
-              $health = Invoke-RestMethod -Uri 'http://localhost:8081/actuator/health' -TimeoutSec 3
-              if ($health.status -eq 'UP') { $ready = $true; break }
-            } catch { }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $ready) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service did not become healthy.' }
-
-          # Verify the exact queue has an active consumer in the root vhost.
-          # list_consumers output is not used as a loose substring match: the queue
-          # can exist and be bound while its listener container is stopped.
-          $consumerReady = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            $queueState = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / -q name consumers
-            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ queue consumers.' }
-            $queueLine = @($queueState | Where-Object { $_ -match '^fixforward\.notification-service\.repair-job-status\s+\d+$' }) | Select-Object -First 1
-            if ($queueLine -and [int](($queueLine -split '\s+')[-1]) -gt 0) {
-              $consumerReady = $true
-              break
-            }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $consumerReady) {
-            Write-Host 'RabbitMQ queues and consumer counts:'
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
-            Write-Host 'RabbitMQ consumers:'
-            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers -p /
-            Write-Host 'Notification application logs:'
-            Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
-            throw 'Notification repair-job queue has no active RabbitMQ consumer after explicit listener startup.'
-          }
-
       - name: Start Booking Service and verify the real cross-service event
         shell: pwsh
         env:
@@ -165,6 +109,60 @@ jobs:
           LOGGING_LEVEL_COM_FIXFORWARD_BOOKINGJOB_MESSAGING_OUTBOXPUBLISHER: DEBUG
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
+          # GitHub Actions cleans up child processes at the end of each step.
+          # Start Notification in this same E2E step so its listener remains alive
+          # until Booking publishes and the notification is persisted.
+          $notificationEnv = @{
+            DB_URL = 'jdbc:postgresql://localhost:5433/notification_db'
+            DB_USERNAME = 'postgres'
+            DB_PASSWORD = 'postgres'
+            RABBITMQ_HOST = 'localhost'
+            RABBITMQ_PORT = '5673'
+            RABBITMQ_USERNAME = 'guest'
+            RABBITMQ_PASSWORD = 'guest'
+            RABBITMQ_LISTENER_AUTO_STARTUP = 'true'
+            SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP = 'true'
+            SERVER_PORT = '8081'
+            JAVA_TOOL_OPTIONS = '-Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata'
+          }
+          $savedEnv = @{}
+          foreach ($key in $notificationEnv.Keys) {
+            $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+            [Environment]::SetEnvironmentVariable($key, $notificationEnv[$key], 'Process')
+          }
+          $notificationArgs = @('-jar', 'notification/target/notification-service-0.0.1-SNAPSHOT.jar', '--spring.rabbitmq.listener.simple.auto-startup=true', '--logging.level.org.springframework.amqp.rabbit.listener=DEBUG')
+          $notificationProcess = Start-Process -FilePath java -ArgumentList $notificationArgs -PassThru -RedirectStandardOutput 'logs/notification.log' -RedirectStandardError 'logs/notification-error.log'
+          Set-Content -Path notification.pid -Value $notificationProcess.Id
+          foreach ($key in $notificationEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key], 'Process')
+          }
+
+          $notificationReady = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            if ($notificationProcess.HasExited) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service exited during startup.' }
+            try {
+              $health = Invoke-RestMethod -Uri 'http://localhost:8081/actuator/health' -TimeoutSec 3
+              if ($health.status -eq 'UP') { $notificationReady = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $notificationReady) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service did not become healthy.' }
+
+          $consumerReady = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            $queueState = docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / -q name consumers
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect RabbitMQ queue consumers.' }
+            $queueLine = @($queueState | Where-Object { $_ -match '^fixforward\.notification-service\.repair-job-status\s+\d+$' }) | Select-Object -First 1
+            if ($queueLine -and [int](($queueLine -split '\s+')[-1]) -gt 0) { $consumerReady = $true; break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $consumerReady) {
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_consumers -p /
+            Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
+            throw 'Notification repair-job queue has no active RabbitMQ consumer.'
+          }
+          Write-Host 'Notification consumer is registered and remains in this E2E step process scope.'
           $ErrorActionPreference = 'Stop'
           Start-Transcript -Path 'logs/e2e-transcript.log' -Append
           $process = Start-Process -FilePath java -ArgumentList @('-jar', 'booking/target/booking-job-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/booking.log' -RedirectStandardError 'logs/booking-error.log'
