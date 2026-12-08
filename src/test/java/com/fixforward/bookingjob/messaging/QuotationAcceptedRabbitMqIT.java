@@ -84,4 +84,36 @@ class QuotationAcceptedRabbitMqIT {
                 .hasSize(1);
         assertThat(repairJobRepository.findByBookingId(booking.getId())).isPresent();
     }
+    @Test
+    void deadLettersEventWhenAuthoritativeSnapshotDoesNotMatch() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID quotationId = UUID.randomUUID();
+        UUID eventRepairRequestId = UUID.randomUUID();
+        when(quotationSnapshotClient.getAcceptedSnapshot(quotationId)).thenReturn(
+                new QuotationAcceptedSnapshot(quotationId, UUID.randomUUID(), UUID.randomUUID(),
+                        UUID.randomUUID(), "EUR", BigDecimal.ZERO, BigDecimal.ZERO,
+                        BigDecimal.ZERO, "ACCEPTED", Instant.now()));
+        String payload = """
+                {
+                  "eventId": "%s",
+                  "eventType": "QuotationAccepted",
+                  "schemaVersion": 1,
+                  "occurredAt": "%s",
+                  "quotationId": "%s",
+                  "repairRequestId": "%s"
+                }
+                """.formatted(eventId, Instant.now(), quotationId, eventRepairRequestId);
+
+        rabbitTemplate.convertAndSend("fixforward.events", "quotation.accepted.v1", payload);
+
+        Message deadLetter = null;
+        for (int attempt = 0; attempt < 100; attempt++) {
+            deadLetter = rabbitTemplate.receive("booking.quotation-accepted.v1.dlq");
+            if (deadLetter != null) break;
+            Thread.sleep(50);
+        }
+        assertThat(deadLetter).isNotNull();
+        assertThat(bookingRepository.findByQuotationId(quotationId)).isEmpty();
+    }
+
 }
