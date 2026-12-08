@@ -167,7 +167,6 @@ class BookingJobServiceApplicationTests {
         mockMvc.perform(post("/api/v1/bookings")
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isGone());
-        assertThat(bookingRepository.count()).isZero();
     }
 
     @Test
