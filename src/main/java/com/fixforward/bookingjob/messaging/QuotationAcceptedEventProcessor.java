@@ -30,12 +30,17 @@ public class QuotationAcceptedEventProcessor {
 
     @Transactional
     public void process(QuotationAcceptedEvent event) {
-        if (event == null || event.eventId() == null || event.quotationId() == null
-                || event.repairRequestId() == null || !"QuotationAccepted".equals(event.eventType())
-                || event.schemaVersion() != 1) {
+        if (event == null || event.eventId() == null || event.occurredAt() == null
+                || event.quotationId() == null || event.repairRequestId() == null
+                || !"QuotationAccepted".equals(event.eventType()) || event.schemaVersion() != 1) {
             throw new AmqpRejectAndDontRequeueException("Invalid QuotationAccepted.v1 event");
         }
-        if (inboxRepository.existsById(event.eventId())) {
+        var previouslyProcessed = inboxRepository.findById(event.eventId());
+        if (previouslyProcessed.isPresent()) {
+            if (!previouslyProcessed.get().getQuotationId().equals(event.quotationId())) {
+                throw new AmqpRejectAndDontRequeueException(
+                        "An event ID was reused for a different quotation");
+            }
             return;
         }
 
