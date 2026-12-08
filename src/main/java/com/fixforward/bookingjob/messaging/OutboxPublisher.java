@@ -46,7 +46,7 @@ public class OutboxPublisher {
     public void publishPendingEvents() {
         List<OutboxEvent> pendingEvents =
                 outboxEventRepository.findTop100ByPublishedAtIsNullOrderByOccurredAtAscEventIdAsc();
-        log.debug("Outbox relay poll found {} pending event(s)", pendingEvents.size());
+        log.info("Outbox relay poll found {} pending event(s)", pendingEvents.size());
 
         for (OutboxEvent event : pendingEvents) {
             try {
