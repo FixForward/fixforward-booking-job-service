@@ -175,7 +175,7 @@ jobs:
           $repairJobId = ''
           for ($i = 0; $i -lt 20; $i++) {
             $repairJobId = [string](docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -Atc "SELECT id FROM repair_jobs WHERE booking_id='$bookingId'")
-    $repairJobId = $repairJobId.Trim()
+            $repairJobId = $repairJobId.Trim()
             if ($LASTEXITCODE -ne 0) { throw 'Could not query Booking repair_jobs table.' }
             if ($repairJobId) { break }
             Start-Sleep -Seconds 1
@@ -188,7 +188,7 @@ jobs:
           $eventId = ''
           for ($i = 0; $i -lt 30; $i++) {
             $eventId = [string](docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -Atc "SELECT event_id FROM outbox_events WHERE aggregate_id='$repairJobId' AND published_at IS NOT NULL ORDER BY occurred_at DESC LIMIT 1")
-    $eventId = $eventId.Trim()
+            $eventId = $eventId.Trim()
             if ($LASTEXITCODE -ne 0) { throw 'Could not query Booking outbox_events table.' }
             if ($eventId) { break }
             Start-Sleep -Seconds 1
@@ -198,7 +198,7 @@ jobs:
           $notificationCount = '0'
           for ($i = 0; $i -lt 30; $i++) {
             $notificationCount = [string](docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -Atc "SELECT count(*) FROM notifications WHERE source_event_id='$eventId' AND recipient_id='$customerId' AND correlation_id='$bookingId' AND recipient_type='CUSTOMER' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'")
-    $notificationCount = $notificationCount.Trim()
+            $notificationCount = $notificationCount.Trim()
             if ($LASTEXITCODE -ne 0) { throw 'Could not query Notification notifications table.' }
             if ($notificationCount -eq '1') { break }
             Start-Sleep -Seconds 1
