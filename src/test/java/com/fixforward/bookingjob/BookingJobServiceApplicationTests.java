@@ -9,6 +9,13 @@ import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
 import com.fixforward.bookingjob.repairjob.InspectionRecordRepository;
 import com.fixforward.bookingjob.messaging.OutboxEvent;
 import com.fixforward.bookingjob.messaging.OutboxEventRepository;
+import com.fixforward.bookingjob.messaging.ProcessedQuotationEventRepository;
+import com.fixforward.bookingjob.messaging.QuotationAcceptedEventProcessor;
+import com.fixforward.bookingjob.quotation.QuotationAcceptedEvent;
+import com.fixforward.bookingjob.quotation.QuotationAcceptedSnapshot;
+import com.fixforward.bookingjob.quotation.QuotationSnapshotClient;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -20,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.UUID;
+import java.time.Instant;
+import static org.mockito.Mockito.when;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -53,6 +62,10 @@ class BookingJobServiceApplicationTests {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired private QuotationAcceptedEventProcessor quotationAcceptedEventProcessor;
+    @Autowired private ProcessedQuotationEventRepository processedQuotationEventRepository;
+    @MockitoBean private QuotationSnapshotClient quotationSnapshotClient;
+
     @Test
     @Transactional
     void persistsRepairJobForBooking() {
@@ -73,6 +86,52 @@ class BookingJobServiceApplicationTests {
         assertThat(repairJobRepository.findByBookingId(savedBooking.getId())).contains(savedJob);
         assertThat(savedJob.getCreatedAt()).isNotNull();
         assertThat(savedJob.getUpdatedAt()).isNotNull();
+    }
+
+
+    @Test
+    void acceptedQuotationEventCreatesBookingJobAndHistoryAndIsIdempotent() {
+        UUID eventId = UUID.randomUUID();
+        UUID quotationId = UUID.randomUUID();
+        UUID repairRequestId = UUID.randomUUID();
+        UUID customerId = UUID.randomUUID();
+        UUID providerId = UUID.randomUUID();
+        QuotationAcceptedEvent event = new QuotationAcceptedEvent(
+                eventId, "QuotationAccepted", 1, Instant.now(), quotationId, repairRequestId);
+        when(quotationSnapshotClient.getAcceptedSnapshot(quotationId)).thenReturn(
+                new QuotationAcceptedSnapshot(quotationId, repairRequestId, customerId, providerId,
+                        "EUR", new java.math.BigDecimal("100.00"), new java.math.BigDecimal("20.00"),
+                        new java.math.BigDecimal("120.00"), "ACCEPTED", Instant.now()));
+
+        quotationAcceptedEventProcessor.process(event);
+        quotationAcceptedEventProcessor.process(event);
+
+        Booking booking = bookingRepository.findByQuotationId(quotationId).orElseThrow();
+        assertThat(booking.getCustomerId()).isEqualTo(customerId);
+        assertThat(booking.getRepairRequestId()).isEqualTo(repairRequestId);
+        assertThat(booking.getProviderId()).isEqualTo(providerId);
+        RepairJob job = repairJobRepository.findByBookingId(booking.getId()).orElseThrow();
+        assertThat(job.getStatus()).isEqualTo("BOOKING_CONFIRMED");
+        assertThat(statusHistoryRepository.findByRepairJobIdOrderByIdAsc(job.getId())).hasSize(1);
+        assertThat(processedQuotationEventRepository.existsById(eventId)).isTrue();
+    }
+
+    @Test
+    void rejectsEventWhenAuthoritativeSnapshotDoesNotMatchEvent() {
+        UUID eventId = UUID.randomUUID();
+        UUID quotationId = UUID.randomUUID();
+        UUID eventRepairRequestId = UUID.randomUUID();
+        QuotationAcceptedEvent event = new QuotationAcceptedEvent(
+                eventId, "QuotationAccepted", 1, Instant.now(), quotationId, eventRepairRequestId);
+        when(quotationSnapshotClient.getAcceptedSnapshot(quotationId)).thenReturn(
+                new QuotationAcceptedSnapshot(quotationId, UUID.randomUUID(), UUID.randomUUID(),
+                        UUID.randomUUID(), "EUR", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                        java.math.BigDecimal.ZERO, "ACCEPTED", Instant.now()));
+
+        org.junit.jupiter.api.Assertions.assertThrows(AmqpRejectAndDontRequeueException.class,
+                () -> quotationAcceptedEventProcessor.process(event));
+        assertThat(bookingRepository.findByQuotationId(quotationId)).isEmpty();
+        assertThat(processedQuotationEventRepository.existsById(eventId)).isFalse();
     }
 
     @Test
@@ -104,79 +163,26 @@ class BookingJobServiceApplicationTests {
     }
 
     @Test
-    void createsBookingAndReturnsCreatedResource() throws Exception {
-        UUID customerId = UUID.randomUUID();
-        UUID repairRequestId = UUID.randomUUID();
-        UUID quotationId = UUID.randomUUID();
-        UUID providerId = UUID.randomUUID();
-
+    void rejectsCallerSuppliedBookingIdentifiers() throws Exception {
         mockMvc.perform(post("/api/v1/bookings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "customerId": "%s",
-                                  "repairRequestId": "%s",
-                                  "quotationId": "%s",
-                                  "providerId": "%s"
-                                }
-                                """.formatted(customerId, repairRequestId, quotationId, providerId)))
-                .andExpect(status().isCreated())
-                .andExpect(header().string("Location", org.hamcrest.Matchers.containsString("/api/v1/bookings/")))
-                .andExpect(jsonPath("$.id").exists())
-                .andExpect(jsonPath("$.customerId").value(customerId.toString()))
-                .andExpect(jsonPath("$.repairRequestId").value(repairRequestId.toString()))
-                .andExpect(jsonPath("$.quotationId").value(quotationId.toString()))
-                .andExpect(jsonPath("$.providerId").value(providerId.toString()))
-                .andExpect(jsonPath("$.status").value("BOOKING_CONFIRMED"))
-                .andExpect(jsonPath("$.createdAt").exists())
-                .andExpect(jsonPath("$.updatedAt").exists());
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isGone());
+        assertThat(bookingRepository.count()).isZero();
     }
 
     @Test
-    void rejectsDuplicateBookingForSameQuotation() throws Exception {
-        UUID quotationId = UUID.randomUUID();
-
-        String firstRequest = """
-                {
-                  "customerId": "%s",
-                  "repairRequestId": "%s",
-                  "quotationId": "%s",
-                  "providerId": "%s"
-                }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), quotationId, UUID.randomUUID());
-
-        String secondRequest = """
-                {
-                  "customerId": "%s",
-                  "repairRequestId": "%s",
-                  "quotationId": "%s",
-                  "providerId": "%s"
-                }
-                """.formatted(UUID.randomUUID(), UUID.randomUUID(), quotationId, UUID.randomUUID());
-
+    void rejectsLegacyCallerSuppliedDuplicateBookingRequests() throws Exception {
         mockMvc.perform(post("/api/v1/bookings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(firstRequest))
-                .andExpect(status().isCreated());
-
-        mockMvc.perform(post("/api/v1/bookings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(secondRequest))
-                .andExpect(status().isConflict());
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isGone());
     }
 
     @Test
-    void rejectsBookingRequestWithMissingRequiredIdentifier() throws Exception {
+    void legacyBookingEndpointDoesNotAcceptUnverifiedIdentifiers() throws Exception {
         mockMvc.perform(post("/api/v1/bookings")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "customerId": "%s",
-                                  "repairRequestId": "%s",
-                                  "quotationId": "%s"
-                                }
-                                """.formatted(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID())))
-                .andExpect(status().isBadRequest());
+                        .content("{\"customerId\":\"not-a-valid-id\"}"))
+                .andExpect(status().isGone());
     }
 
     @Test
@@ -247,26 +253,19 @@ class BookingJobServiceApplicationTests {
                 .andExpect(status().isNotFound());
     }
 
-    private UUID createBookingForScheduling() throws Exception {
-        String responseLocation = mockMvc.perform(post("/api/v1/bookings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "customerId": "%s",
-                                  "repairRequestId": "%s",
-                                  "quotationId": "%s",
-                                  "providerId": "%s"
-                                }
-                                """.formatted(UUID.randomUUID(), UUID.randomUUID(),
-                                UUID.randomUUID(), UUID.randomUUID())))
-                .andExpect(status().isCreated())
-                .andReturn()
-                .getResponse()
-                .getHeader("Location");
-
-        return UUID.fromString(responseLocation.substring(responseLocation.lastIndexOf('/') + 1));
+    private UUID createBookingForScheduling() {
+        Booking booking = Booking.create();
+        booking.setCustomerId(UUID.randomUUID());
+        booking.setRepairRequestId(UUID.randomUUID());
+        booking.setQuotationId(UUID.randomUUID());
+        booking.setProviderId(UUID.randomUUID());
+        booking.setStatus("BOOKING_CONFIRMED");
+        Booking saved = bookingRepository.saveAndFlush(booking);
+        RepairJob repairJob = RepairJob.create(saved, "BOOKING_CONFIRMED");
+        RepairJob savedJob = repairJobRepository.saveAndFlush(repairJob);
+        statusHistoryRepository.saveAndFlush(new RepairJobStatusHistory(savedJob, null, "BOOKING_CONFIRMED"));
+        return saved.getId();
     }
-
 
     @Test
     void assignsTechnicianToExistingBooking() throws Exception {
