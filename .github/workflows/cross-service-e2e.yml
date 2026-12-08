@@ -204,21 +204,27 @@ jobs:
           $statusBody = @{ status = 'TECHNICIAN_ASSIGNED' } | ConvertTo-Json
           Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/repair-jobs/$repairJobId/status" -ContentType 'application/json' -Body $statusBody | Out-Null
 
-          $eventId = ''
+          $outboxRow = ''
           for ($i = 0; $i -lt 30; $i++) {
-            $queryOutput = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -Atc "SELECT event_id FROM outbox_events WHERE aggregate_id='$repairJobId' AND published_at IS NOT NULL ORDER BY occurred_at DESC LIMIT 1"
+            $queryOutput = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -F '|' -c "SELECT event_id, COALESCE(published_at::text, 'PENDING'), publish_attempts, COALESCE(last_error, '') FROM outbox_events WHERE aggregate_id='$repairJobId' ORDER BY occurred_at DESC LIMIT 1"
             $queryExitCode = $LASTEXITCODE
-            $eventId = ($queryOutput | Out-String).Trim()
+            $outboxRow = ($queryOutput | Out-String).Trim()
             if ($queryExitCode -ne 0) { throw 'Could not query Booking outbox_events table.' }
-            if ($eventId) { break }
+            if ($outboxRow) { break }
             Start-Sleep -Seconds 1
           }
-          if (-not $eventId) {
-            $outboxDiagnostic = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT event_id, aggregate_id, published_at, publish_attempts, last_error FROM outbox_events WHERE aggregate_id='$repairJobId'"
-            Write-Host 'Outbox diagnostic rows:'
-            Write-Host ($outboxDiagnostic | Out-String)
+          if (-not $outboxRow) {
+            $allRows = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -c "SELECT event_id, aggregate_id, published_at, publish_attempts, last_error FROM outbox_events ORDER BY occurred_at DESC LIMIT 10"
+            Write-Host "No outbox row matched repairJobId=$repairJobId. Recent rows:"
+            Write-Host ($allRows | Out-String)
             Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
-            throw "No published outbox event found for repair job $repairJobId."
+            throw "No outbox event was created for repair job $repairJobId."
+          }
+          Write-Host "Outbox row: $outboxRow"
+          $outboxParts = $outboxRow -split '\|', 4
+          $eventId = $outboxParts[0]
+          if ($outboxParts[1] -eq 'PENDING') {
+            throw "Outbox event $eventId exists but is not published. attempts=$($outboxParts[2]); last_error=$($outboxParts[3])"
           }
 
           $notificationCount = '0'
