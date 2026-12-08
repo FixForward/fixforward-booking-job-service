@@ -109,6 +109,7 @@ jobs:
           LOGGING_LEVEL_COM_FIXFORWARD_BOOKINGJOB_MESSAGING_OUTBOXPUBLISHER: DEBUG
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
+          $ErrorActionPreference = 'Stop'
           # GitHub Actions cleans up child processes at the end of each step.
           # Start Notification in this same E2E step so its listener remains alive
           # until Booking publishes and the notification is persisted.
@@ -163,7 +164,6 @@ jobs:
             throw 'Notification repair-job queue has no active RabbitMQ consumer.'
           }
           Write-Host 'Notification consumer is registered and remains in this E2E step process scope.'
-          $ErrorActionPreference = 'Stop'
           Start-Transcript -Path 'logs/e2e-transcript.log' -Append
           $process = Start-Process -FilePath java -ArgumentList @('-jar', 'booking/target/booking-job-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/booking.log' -RedirectStandardError 'logs/booking-error.log'
           Set-Content -Path booking.pid -Value $process.Id
