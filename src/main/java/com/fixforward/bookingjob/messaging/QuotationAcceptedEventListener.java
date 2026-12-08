@@ -22,14 +22,13 @@ public class QuotationAcceptedEventListener {
 
     @RabbitListener(queues = QUEUE)
     public void onMessage(Message message) {
+        final QuotationAcceptedEvent event;
         try {
-            QuotationAcceptedEvent event = objectMapper.readValue(
-                    message.getBody(), QuotationAcceptedEvent.class);
-            processor.process(event);
-        } catch (AmqpRejectAndDontRequeueException exception) {
-            throw exception;
+            event = objectMapper.readValue(message.getBody(), QuotationAcceptedEvent.class);
         } catch (Exception exception) {
             throw new AmqpRejectAndDontRequeueException("Malformed QuotationAccepted event", exception);
         }
+        // Processing exceptions intentionally escape so transient failures use listener retry policy.
+        processor.process(event);
     }
 }
