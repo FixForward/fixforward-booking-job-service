@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/R6.1-spring-boot-application
+      - feature/K5.12-quotation-accepted-consumer
   pull_request:
     branches:
       - main
