@@ -18,7 +18,7 @@ jobs:
           path: booking
 
       - name: Validate cross-repository checkout credential
-        shell: pwsh
+        shell: powershell
         env:
           CROSS_REPO_READ_TOKEN: ${{ secrets.CROSS_REPO_READ_TOKEN }}
         run: |
@@ -35,7 +35,7 @@ jobs:
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
 
       - name: Verify local toolchain and Docker engine
-        shell: pwsh
+        shell: powershell
         run: |
           java -version
           mvn -version
@@ -43,7 +43,7 @@ jobs:
           docker info | Out-Null
 
       - name: Start isolated RabbitMQ and PostgreSQL containers
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path logs | Out-Null
@@ -78,7 +78,7 @@ jobs:
           docker exec fixforward-e2e-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE notification_db'
 
       - name: Build both services
-        shell: pwsh
+        shell: powershell
         env:
           MAVEN_OPTS: -Xmx768m
         run: |
@@ -89,11 +89,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Booking and Job Service build failed.' }
 
       - name: Start Booking Service and verify the real cross-service event
-        shell: pwsh
+        shell: powershell
         env:
           DB_URL: jdbc:postgresql://localhost:5433/booking_job_db
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
+          SERVER_PORT: '8086'
           SPRING_FLYWAY_ENABLED: 'false'
           SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
           SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: 'true'
@@ -172,46 +173,39 @@ jobs:
             if ($process.HasExited) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service exited during startup.' }
             try {
               $tcp = [System.Net.Sockets.TcpClient]::new()
-              $connect = $tcp.BeginConnect('localhost', 8080, $null, $null)
+              $connect = $tcp.BeginConnect('localhost', 8086, $null, $null)
               $bookingReady = $connect.AsyncWaitHandle.WaitOne(1000) -and $tcp.Connected
               $tcp.Close()
               if ($bookingReady) { break }
             } catch { }
             Start-Sleep -Seconds 2
           }
-          if (-not $bookingReady) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service did not open port 8080.' }
+          if (-not $bookingReady) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service did not open port 8086.' }
 
           $customerId = [guid]::NewGuid().ToString()
           $repairRequestId = [guid]::NewGuid().ToString()
           $quotationId = [guid]::NewGuid().ToString()
           $providerId = [guid]::NewGuid().ToString()
           $technicianId = [guid]::NewGuid().ToString()
-
-          $bookingBody = @{
-            customerId = $customerId
-            repairRequestId = $repairRequestId
-            quotationId = $quotationId
-            providerId = $providerId
-          } | ConvertTo-Json
-          $bookingResponse = Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/api/v1/bookings' -ContentType 'application/json' -Body $bookingBody
-          $bookingId = [string]$bookingResponse.id
-          if ([string]::IsNullOrWhiteSpace($bookingId)) { throw "Booking API did not return an id. Response: $($bookingResponse | ConvertTo-Json -Compress)" }
-
-          $assignBody = @{ technicianId = $technicianId } | ConvertTo-Json
-          Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/v1/bookings/$bookingId/technician" -ContentType 'application/json' -Body $assignBody | Out-Null
-
-          $repairJobId = ''
-          for ($i = 0; $i -lt 20; $i++) {
-            $repairJobId = [string](docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -Atc "SELECT id FROM repair_jobs WHERE booking_id='$bookingId'")
-            $repairJobId = $repairJobId.Trim()
-            if ($LASTEXITCODE -ne 0) { throw 'Could not query Booking repair_jobs table.' }
-            if ($repairJobId) { break }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $repairJobId) { throw "No repair job was created for booking $bookingId." }
+          $bookingId = [guid]::NewGuid().ToString()
+          $repairJobId = [guid]::NewGuid().ToString()
+          # Booking creation is event-only; seed persisted fixture data for this downstream notification E2E.
+          $seedSql = @"
+          INSERT INTO bookings (
+            id, customer_id, repair_request_id, quotation_id, provider_id,
+            technician_id, status, created_at, updated_at
+          ) VALUES (
+            '$bookingId', '$customerId', '$repairRequestId', '$quotationId', '$providerId',
+            '$technicianId', 'BOOKING_CONFIRMED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+          );
+          INSERT INTO repair_jobs (id, booking_id, status, created_at, updated_at)
+          VALUES ('$repairJobId', '$bookingId', 'BOOKING_CONFIRMED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+          "@
+          docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -v ON_ERROR_STOP=1 -c $seedSql
+          if ($LASTEXITCODE -ne 0) { throw 'Could not seed the Booking and RepairJob fixture for the notification flow.' }
 
           $statusBody = @{ status = 'TECHNICIAN_ASSIGNED' } | ConvertTo-Json
-          Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/repair-jobs/$repairJobId/status" -ContentType 'application/json' -Body $statusBody | Out-Null
+          Invoke-RestMethod -Method Patch -Uri "http://localhost:8086/api/v1/repair-jobs/$repairJobId/status" -ContentType 'application/json' -Body $statusBody | Out-Null
 
           $outboxRow = ''
           for ($i = 0; $i -lt 30; $i++) {
@@ -313,7 +307,7 @@ jobs:
 
       - name: Stop services and remove test containers
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
           foreach ($pidFile in @('booking.pid', 'notification.pid')) {
             if (Test-Path $pidFile) {

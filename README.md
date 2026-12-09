@@ -16,7 +16,8 @@ This repository is a Spring Boot application built with Java 21 and Maven.
 - JDK 21
 - Maven Wrapper (included)
 - PostgreSQL 16 for local service execution
-- RabbitMQ 4 (if event publishing is enabled; it is provided by the shared infrastructure repository)\n- Docker Desktop (if PostgreSQL and RabbitMQ are started through the shared infrastructure repository)
+- RabbitMQ 4 for quotation consumption and repair-job event publishing (provided by the shared infrastructure repository)
+- Docker Desktop (if PostgreSQL and RabbitMQ are started through the shared infrastructure repository)
 
 ## PostgreSQL configuration
 
@@ -55,13 +56,13 @@ The initial R6.2 migration establishes the Flyway migration baseline only. Booki
 
 ## Run locally
 
-Start PostgreSQL first, then run:
+Start PostgreSQL and RabbitMQ first, then run:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-The application starts on the Spring Boot default HTTP port, 8080.
+The application starts on HTTP port 8086 by default. Override it with `SERVER_PORT`.
 
 ## Run tests
 
@@ -75,7 +76,7 @@ The test profile uses an isolated in-memory H2 database and does not require a r
 
 The application includes Spring Boot Actuator. The health endpoint is available at:
 
-`http://localhost:8080/actuator/health`
+`http://localhost:8086/actuator/health`
 
 ## Booking domain model (R6.3)
 

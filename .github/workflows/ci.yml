@@ -4,6 +4,8 @@ name: Booking and Job Service CI
 on:
   push:
     branches:
+      - main
+      - develop
       - feature/R6.1-spring-boot-application
       - feature/K5.12-quotation-accepted-consumer
   pull_request:
