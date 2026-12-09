@@ -20,7 +20,7 @@ Run the complete verification, including RabbitMQ integration tests, with:
 .\mvnw.cmd clean verify
 ```
 
-The integration tests expect RabbitMQ at `localhost:5672` with the default `guest` credentials. GitHub Actions starts an isolated RabbitMQ service for this job.
+The integration tests default to RabbitMQ at `localhost:5672` with the default `guest` credentials; set `RABBITMQ_TEST_PORT` to use another local port. GitHub Actions uses the self-hosted Windows runner, starts an isolated RabbitMQ container on an available port, and passes that port to the tests.
 
 ## Run with Docker Compose
 

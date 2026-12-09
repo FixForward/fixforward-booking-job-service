@@ -16,18 +16,10 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 20
-    services:
-      rabbitmq:
-        image: rabbitmq:4-management
-        ports:
-          - 5672:5672
-        options: >-
-          --health-cmd "rabbitmq-diagnostics -q ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 12
+    env:
+      RABBITMQ_CONTAINER: fixforward-ci-rabbitmq-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java 21
@@ -36,5 +28,34 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Start isolated RabbitMQ
+        id: rabbitmq
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          docker run -d --name $env:RABBITMQ_CONTAINER -p 127.0.0.1::5672 rabbitmq:4-management
+          if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ for integration tests.' }
+          $container = docker inspect $env:RABBITMQ_CONTAINER | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $container) { throw 'Could not inspect the RabbitMQ container.' }
+          $rabbitPort = [int]$container[0].NetworkSettings.Ports.'5672/tcp'[0].HostPort
+          if (-not $rabbitPort) { throw 'Docker did not publish the RabbitMQ port.' }
+          $ready = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            docker exec $env:RABBITMQ_CONTAINER rabbitmq-diagnostics -q ping *> $null
+            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) { docker logs $env:RABBITMQ_CONTAINER; throw 'RabbitMQ did not become ready.' }
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "port=$rabbitPort`n", [System.Text.UTF8Encoding]::new($false))
       - name: Run unit and RabbitMQ integration tests
-        run: bash ./mvnw --batch-mode --no-transfer-progress clean verify
+        shell: powershell
+        env:
+          RABBITMQ_TEST_PORT: ${{ steps.rabbitmq.outputs.port }}
+        run: |
+          .\mvnw.cmd --batch-mode --no-transfer-progress clean verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stop RabbitMQ
+        if: always()
+        shell: powershell
+        run: |
+          docker rm -f $env:RABBITMQ_CONTAINER 2>$null | Out-Null
