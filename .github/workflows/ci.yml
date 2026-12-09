@@ -5,15 +5,17 @@ on:
   push:
     branches:
       - feature/R6.1-spring-boot-application
+      - feature/K5.12-quotation-accepted-consumer
   pull_request:
     branches:
       - main
       - develop
+      - feature/R6.1-spring-boot-application
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       rabbitmq:
         image: rabbitmq:4-management

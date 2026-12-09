@@ -39,3 +39,22 @@ The `eventId` is unique and is also set as the AMQP message ID. Consumers must u
 - The relay polls up to 100 pending events per cycle.
 
 The Booking and Job Service declares the shared exchange. Each consuming service owns its durable queue, binding, retry policy and dead-letter queue. Notification delivery is implemented separately under R6.12.
+
+
+## `QuotationAccepted` v1 (K5.12 consumer)
+
+The Booking and Job Service consumes this event from the same shared exchange; it does not publish it.
+
+| Setting | Value |
+|---|---|
+| Exchange | `fixforward.events` (durable topic) |
+| Routing key | `quotation.accepted.v1` |
+| Queue | `booking.quotation-accepted.v1` |
+| Dead-letter exchange | `fixforward.events.dlx` |
+| Dead-letter queue | `booking.quotation-accepted.v1.dlq` |
+| Event type | `QuotationAccepted` |
+| Schema version | `1` |
+
+The payload carries `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `quotationId` and `repairRequestId`. Booking Service authenticates to Identity Service using its own client-credentials identity and the `quotation.accepted.read` scope, then retrieves the canonical accepted-quotation snapshot from Quotation Service. Customer/provider IDs are read from that snapshot, never trusted from the event or a public booking request.
+
+The consumer creates Booking, RepairJob, initial status history and its processed-event inbox record in one transaction. Delivery is at least once; the inbox and unique quotation booking constraint make processing idempotent. Transient failures use bounded retries; invalid payloads and authoritative 4xx responses are dead-lettered. See [K5.12 quotation integration](K5.12-quotation-integration.md).

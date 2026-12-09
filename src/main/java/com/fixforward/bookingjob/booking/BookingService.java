@@ -5,6 +5,7 @@ import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import com.fixforward.bookingjob.repairjob.RepairJobStatus;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistoryRepository;
+import com.fixforward.bookingjob.quotation.QuotationAcceptedSnapshot;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,35 +33,38 @@ public class BookingService {
         this.statusHistoryRepository = statusHistoryRepository;
     }
 
+    /**
+     * Creates a booking only from an authoritative, accepted quotation snapshot.
+     * Repeated deliveries for the same quotation return the existing booking.
+     */
     @Transactional
-    public Booking createBooking(BookingCreationRequest request) {
-        if (bookingRepository.existsByQuotationId(request.quotationId())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "A booking already exists for this quotation"
-            );
+    public Booking createBookingFromAcceptedQuotation(QuotationAcceptedSnapshot snapshot) {
+        if (snapshot == null || !"ACCEPTED".equals(snapshot.status())
+                || snapshot.quotationId() == null || snapshot.repairRequestId() == null
+                || snapshot.customerId() == null || snapshot.providerId() == null) {
+            throw new IllegalArgumentException("A complete accepted quotation snapshot is required");
         }
-
-        Booking booking = new Booking();
-        booking.setCustomerId(request.customerId());
-        booking.setRepairRequestId(request.repairRequestId());
-        booking.setQuotationId(request.quotationId());
-        booking.setProviderId(request.providerId());
+        var existing = bookingRepository.findByQuotationId(snapshot.quotationId());
+        if (existing.isPresent()) {
+            Booking booking = existing.get();
+            if (!booking.getCustomerId().equals(snapshot.customerId())
+                    || !booking.getRepairRequestId().equals(snapshot.repairRequestId())
+                    || !booking.getProviderId().equals(snapshot.providerId())) {
+                throw new IllegalStateException("Existing booking does not match the accepted quotation");
+            }
+            return booking;
+        }
+        Booking booking = Booking.create();
+        booking.setCustomerId(snapshot.customerId());
+        booking.setRepairRequestId(snapshot.repairRequestId());
+        booking.setQuotationId(snapshot.quotationId());
+        booking.setProviderId(snapshot.providerId());
         booking.setStatus(BOOKING_CONFIRMED);
-
         Booking savedBooking = bookingRepository.saveAndFlush(booking);
-
-        RepairJob repairJob = RepairJob.create(
-                savedBooking,
-                RepairJobStatus.BOOKING_CONFIRMED.name()
-        );
+        RepairJob repairJob = RepairJob.create(savedBooking, RepairJobStatus.BOOKING_CONFIRMED.name());
         RepairJob savedRepairJob = repairJobRepository.saveAndFlush(repairJob);
         statusHistoryRepository.saveAndFlush(new RepairJobStatusHistory(
-                savedRepairJob,
-                null,
-                RepairJobStatus.BOOKING_CONFIRMED.name()
-        ));
-
+                savedRepairJob, null, RepairJobStatus.BOOKING_CONFIRMED.name()));
         return savedBooking;
     }
 

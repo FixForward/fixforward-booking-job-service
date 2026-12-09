@@ -83,28 +83,11 @@ The `Booking` entity stores the booking record and references the related custom
 
 The model also reserves the appointment date and time-slot fields managed by R6.6, and an optional technician identifier managed by R6.7. Booking status is stored as a required string.
 
-## Booking creation API (R6.5)
+## Booking creation API (K5.12)
 
-Create a booking for an accepted quotation:
+The legacy `POST /api/v1/bookings` endpoint that accepted customerId, repairRequestId, quotationId and providerId from an unauthenticated caller is disabled and returns HTTP `410 Gone`. Those identifiers are not an authoritative booking contract.
 
-`POST /api/v1/bookings`
-
-Request body:
-
-```json
-{
-  "customerId": "UUID",
-  "repairRequestId": "UUID",
-  "quotationId": "UUID",
-  "providerId": "UUID"
-}
-```
-
-All four identifiers are required. A successful request returns HTTP `201 Created`, a `Location` header for the new booking, and the booking representation. The initial booking status is `BOOKING_CONFIRMED`, matching the booking-progress example in the project brief.
-
-A quotation can be associated with only one booking. The service checks for an existing booking and the database enforces uniqueness to protect against concurrent duplicate requests. A duplicate returns HTTP `409 Conflict`; missing required identifiers return HTTP `400 Bad Request`.
-
-The Quotation Service repository currently contains only its scaffold README and does not yet expose an acceptance API contract. This endpoint therefore accepts the accepted quotation identifier from the caller; server-to-server verification of the quotation's accepted state is deferred until that contract exists. Appointment scheduling and technician assignment are handled by R6.6 and R6.7.
+A booking is created only after the Booking Service consumes a valid `QuotationAccepted.v1` event from Quotation Service, obtains a dedicated Identity Service client-credentials token, and retrieves the accepted quotation's canonical snapshot. The consumer verifies the event against that snapshot and creates Booking, RepairJob and the initial status-history row atomically. See [K5.12 integration contract](docs/K5.12-quotation-integration.md).
 
 ## RepairJob domain model (R6.4)
 
