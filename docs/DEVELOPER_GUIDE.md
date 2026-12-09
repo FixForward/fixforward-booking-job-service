@@ -1,39 +1,49 @@
-# FixForward Booking Job Service Developer Guide
+# FixForward Booking and Job Service Developer Guide
 
-## Purpose
+## Prerequisites
 
-This guide explains how the Booking and Job Service was built, tested, started and reviewed. It covers R6.1 through R6.17 and gives the commands and Postman sequence needed by another developer.
+- JDK 21
+- Docker Desktop with Docker Compose
+- Maven Wrapper included in this repository
 
 ## Build and test
 
-Run `cd C:\Users\tammu\.codex\.chatgpt-projects\g-p-6af9d1d7b5388191a4912c6c7320959c\fixforward-booking-job-service`, then `git status`, `java -version`, `mvn -version`, `mvn -B clean verify` and `git diff --check`. The build uses Java 21, compiles the application and runs `BookingDomainTests`, which proves technician assignment and completion timestamps.
+Run unit and application tests with:
 
-## Docker startup
+```powershell
+.\mvnw.cmd test
+```
 
-Run `mvn -B clean package -DskipTests`, then `docker compose up --build --detach`, `docker compose ps` and `Invoke-RestMethod http://localhost:8086/actuator/health`. The API listens on host port 8086. PostgreSQL listens on host port 55436. Flyway creates bookings, repair_jobs, job_status_history and inspection_records.
+Run the complete verification, including RabbitMQ integration tests, with:
 
-## API workflow
+```powershell
+.\mvnw.cmd clean verify
+```
 
-Create a booking with `POST /api/v1/bookings` and JSON fields `quotationId`, `repairRequestId`, `customerId` and `providerId`. Use the returned id with `PATCH /api/v1/bookings/{id}/appointment`, `PATCH /api/v1/bookings/{id}/technician`, `PATCH /api/v1/bookings/{id}/job-status`, `POST /api/v1/bookings/{id}/inspection`, and a final job-status request using `COMPLETED`.
+The integration tests default to RabbitMQ at `localhost:5672` with the default `guest` credentials; set `RABBITMQ_TEST_PORT` to use another local port. GitHub Actions uses the self-hosted Windows runner, starts an isolated RabbitMQ container on an available port, and passes that port to the tests.
 
-PowerShell example: `$body = @{ quotationId='11111111-1111-4111-8111-111111111111'; repairRequestId='22222222-2222-4222-8222-222222222222'; customerId='33333333-3333-4333-8333-333333333333'; providerId='44444444-4444-4444-8444-444444444444' } | ConvertTo-Json` followed by `Invoke-RestMethod http://localhost:8086/api/v1/bookings -Method Post -ContentType 'application/json' -Body $body`.
+## Run with Docker Compose
 
-## Postman clicks
+```powershell
+docker compose up --build --detach
+docker compose ps
+Invoke-RestMethod http://localhost:8086/actuator/health
+```
 
-Open Postman, click Collections, import the Booking and Job collection, click the environment selector and choose the local environment with `baseUrl=http://localhost:8086`. Open Runner, select all requests and click Start run. Run health, create booking, retrieve, appointment, technician, job status, inspection and completion in that order. Reuse the booking id returned by create. Do not store real secrets in the environment file.
+The API listens on port 8086 and PostgreSQL is exposed on port 55436. Flyway applies the versioned schema migrations at application startup. Start RabbitMQ 4 from the shared infrastructure first for event consumption and publishing; this Compose file does not create a broker.
 
-## Design and integration boundaries
+## Booking creation and API
 
-Booking owns booking status. RepairJob owns technician assignment and job status. Every job status change is stored in JobStatusHistory. InspectionRecord stores the inspection summary. Notification Service, AI progress assistant and external event publishing remain explicit integration boundaries until their contracts are supplied; the local workflow is testable without those services.
+`POST /api/v1/bookings` is intentionally disabled and returns HTTP 410. Booking creation is driven by a validated `QuotationAccepted.v1` event. The consumer obtains an Identity Service client-credentials token, retrieves the authoritative accepted-quotation snapshot, then creates the booking and repair job transactionally.
 
-## Docker and CI
+Read [README.md](../README.md) for the supported scheduling, technician assignment, repair-job status, history, and inspection endpoints. Read the [K5.12 integration contract](./K5.12-quotation-integration.md) for event, authentication, idempotency, and runtime configuration details.
 
-Build with `docker build -t fixforward-booking-job-service:local .` and run with `docker run --rm -p 8086:8086 fixforward-booking-job-service:local`. GitHub Actions installs Java 21 with Maven cache and runs `mvn -B verify` on pushes and pull requests.
+## Cross-service E2E
 
-## Git and pull request workflow
-
-Run `git checkout -b feature/r6-booking-job-service`, `git add .`, `git commit -m "Implement booking and job service"`, `git push -u origin feature/r6-booking-job-service` and `gh pr create --base main --title "Implement Booking and Job Service"`. Wait for CI, inspect the diff and merge only after required checks are green.
+The Windows self-hosted workflow verifies a Booking repair-job transition through the transactional outbox, RabbitMQ, and Notification Service. It requires the `CROSS_REPO_READ_TOKEN` repository secret with Contents: Read access to `FixForward/fixforward-notification-service`. The workflow seeds an isolated database fixture because the public booking-creation API is disabled.
 
 ## Troubleshooting
 
-Use `docker compose logs -f booking-service`, `docker compose logs -f booking-postgres`, `docker compose down` and `netstat -ano | findstr :8086`. A 400 means validation failed. A 404 means the booking id is unknown. If Flyway reports a checksum mismatch, restore the applied migration and add a new numbered migration.
+- Check services with `docker compose ps` and logs with `docker compose logs booking-service` or `docker compose logs booking-postgres`.
+- A 400 response indicates invalid request data; a 404 indicates the requested booking or repair job was not found.
+- If Flyway reports a checksum mismatch, do not edit an applied migration; add a new numbered migration instead.

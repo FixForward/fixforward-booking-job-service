@@ -1,1 +1,0 @@
-package com.fixforward.booking; import org.springframework.boot.*; import org.springframework.boot.autoconfigure.*; @SpringBootApplication public class FixforwardBookingJobServiceApplication{public static void main(String[] a){SpringApplication.run(FixforwardBookingJobServiceApplication.class,a);}}
