@@ -33,7 +33,8 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          docker run -d --name $env:RABBITMQ_CONTAINER -p 127.0.0.1::5672 rabbitmq:4-management
+          $rabbitCookie = "fixforward-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+          docker run -d --name $env:RABBITMQ_CONTAINER -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
           if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ for integration tests.' }
           $container = docker inspect $env:RABBITMQ_CONTAINER | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or -not $container) { throw 'Could not inspect the RabbitMQ container.' }
@@ -41,6 +42,8 @@ jobs:
           if (-not $rabbitPort) { throw 'Docker did not publish the RabbitMQ port.' }
           $ready = $false
           for ($i = 0; $i -lt 60; $i++) {
+            $running = docker inspect --format '{{.State.Running}}' $env:RABBITMQ_CONTAINER 2>$null
+            if ($running -ne 'true') { docker logs $env:RABBITMQ_CONTAINER; throw 'RabbitMQ container stopped during startup.' }
             $probeCommand = "docker exec $($env:RABBITMQ_CONTAINER) rabbitmq-diagnostics -q ping >NUL 2>&1"
             & $env:ComSpec /d /c $probeCommand
             if ($LASTEXITCODE -eq 0) { $ready = $true; break }
