@@ -41,7 +41,8 @@ jobs:
           if (-not $rabbitPort) { throw 'Docker did not publish the RabbitMQ port.' }
           $ready = $false
           for ($i = 0; $i -lt 60; $i++) {
-            docker exec $env:RABBITMQ_CONTAINER rabbitmq-diagnostics -q ping *> $null
+            $probeCommand = "docker exec $($env:RABBITMQ_CONTAINER) rabbitmq-diagnostics -q ping >NUL 2>&1"
+            & $env:ComSpec /d /c $probeCommand
             if ($LASTEXITCODE -eq 0) { $ready = $true; break }
             Start-Sleep -Seconds 2
           }

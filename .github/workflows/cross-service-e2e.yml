@@ -141,7 +141,7 @@ jobs:
             RABBITMQ_PASSWORD = 'guest'
             RABBITMQ_LISTENER_AUTO_STARTUP = 'true'
             SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP = 'true'
-            SERVER_PORT = '8081'
+            SERVER_PORT = '0'
             JAVA_TOOL_OPTIONS = '-Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata'
           }
           $savedEnv = @{}
@@ -156,19 +156,9 @@ jobs:
             [Environment]::SetEnvironmentVariable($key, $savedEnv[$key], 'Process')
           }
 
-          $notificationReady = $false
-          for ($i = 0; $i -lt 90; $i++) {
-            if ($notificationProcess.HasExited) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service exited during startup.' }
-            try {
-              $health = Invoke-RestMethod -Uri 'http://localhost:8081/actuator/health' -TimeoutSec 3
-              if ($health.status -eq 'UP') { $notificationReady = $true; break }
-            } catch { }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $notificationReady) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service did not become healthy.' }
-
           $consumerReady = $false
           for ($i = 0; $i -lt 60; $i++) {
+            if ($notificationProcess.HasExited) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service exited during startup.' }
             try {
               $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F/fixforward.notification-service.repair-job-status" -TimeoutSec 5
               if ([int]$queueInfo.consumers -gt 0) { $consumerReady = $true; break }
