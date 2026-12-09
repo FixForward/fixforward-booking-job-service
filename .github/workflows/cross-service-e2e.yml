@@ -55,15 +55,14 @@ jobs:
           docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 postgres:16
           if ($LASTEXITCODE -ne 0) { throw 'Could not start PostgreSQL container.' }
 
-          $rabbitPortMapping = docker port fixforward-e2e-rabbitmq 5672/tcp | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rabbitPortMapping)) { throw 'Could not determine the RabbitMQ port mapping.' }
-          $rabbitManagementPortMapping = docker port fixforward-e2e-rabbitmq 15672/tcp | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rabbitManagementPortMapping)) { throw 'Could not determine the RabbitMQ management port mapping.' }
-          $postgresPortMapping = docker port fixforward-e2e-postgres 5432/tcp | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($postgresPortMapping)) { throw 'Could not determine the PostgreSQL port mapping.' }
-          $rabbitPort = [int]$rabbitPortMapping.Split(':')[-1]
-          $rabbitManagementPort = [int]$rabbitManagementPortMapping.Split(':')[-1]
-          $postgresPort = [int]$postgresPortMapping.Split(':')[-1]
+          $rabbitContainer = docker inspect fixforward-e2e-rabbitmq | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $rabbitContainer) { throw 'Could not inspect the RabbitMQ container.' }
+          $postgresContainer = docker inspect fixforward-e2e-postgres | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $postgresContainer) { throw 'Could not inspect the PostgreSQL container.' }
+          $rabbitPort = [int]$rabbitContainer[0].NetworkSettings.Ports.'5672/tcp'[0].HostPort
+          $rabbitManagementPort = [int]$rabbitContainer[0].NetworkSettings.Ports.'15672/tcp'[0].HostPort
+          $postgresPort = [int]$postgresContainer[0].NetworkSettings.Ports.'5432/tcp'[0].HostPort
+          if (-not $rabbitPort -or -not $rabbitManagementPort -or -not $postgresPort) { throw 'Docker did not publish all required container ports.' }
           $output = "rabbit_port=$rabbitPort`nrabbit_management_port=$rabbitManagementPort`npostgres_port=$postgresPort`n"
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, [System.Text.UTF8Encoding]::new($false))
 
