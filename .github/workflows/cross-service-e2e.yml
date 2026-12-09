@@ -43,21 +43,37 @@ jobs:
           docker info | Out-Null
 
       - name: Start isolated RabbitMQ and PostgreSQL containers
+        id: isolated-infra
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path logs | Out-Null
           Remove-Item 'logs/*' -Force -ErrorAction SilentlyContinue
           docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
-          docker run -d --name fixforward-e2e-rabbitmq -p 5673:5672 -p 15673:15672 rabbitmq:4-management
-          docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
+          docker run -d --name fixforward-e2e-rabbitmq -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
+          if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ container.' }
+          docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 postgres:16
+          if ($LASTEXITCODE -ne 0) { throw 'Could not start PostgreSQL container.' }
+
+          $rabbitPortMapping = docker port fixforward-e2e-rabbitmq 5672/tcp | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rabbitPortMapping)) { throw 'Could not determine the RabbitMQ port mapping.' }
+          $rabbitManagementPortMapping = docker port fixforward-e2e-rabbitmq 15672/tcp | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rabbitManagementPortMapping)) { throw 'Could not determine the RabbitMQ management port mapping.' }
+          $postgresPortMapping = docker port fixforward-e2e-postgres 5432/tcp | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($postgresPortMapping)) { throw 'Could not determine the PostgreSQL port mapping.' }
+          $rabbitPort = [int]$rabbitPortMapping.Split(':')[-1]
+          $rabbitManagementPort = [int]$rabbitManagementPortMapping.Split(':')[-1]
+          $postgresPort = [int]$postgresPortMapping.Split(':')[-1]
+          $output = "rabbit_port=$rabbitPort`nrabbit_management_port=$rabbitManagementPort`npostgres_port=$postgresPort`n"
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, [System.Text.UTF8Encoding]::new($false))
 
           $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
           $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
+          $rabbitManagementApi = "http://localhost:$rabbitManagementPort/api"
           $rabbitReady = $false
           for ($i = 0; $i -lt 90; $i++) {
             try {
-              $overview = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/overview' -TimeoutSec 3
+              $overview = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/overview" -TimeoutSec 3
               if ($overview.rabbitmq_version) { $rabbitReady = $true; break }
             } catch { }
             $running = docker inspect --format '{{.State.Running}}' fixforward-e2e-rabbitmq 2>$null
@@ -91,7 +107,8 @@ jobs:
       - name: Start Booking Service and verify the real cross-service event
         shell: powershell
         env:
-          DB_URL: jdbc:postgresql://localhost:5433/booking_job_db
+          DB_URL: jdbc:postgresql://localhost:${{ steps.isolated-infra.outputs.postgres_port }}/booking_job_db
+          POSTGRES_PORT: ${{ steps.isolated-infra.outputs.postgres_port }}
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           SERVER_PORT: '8086'
@@ -99,7 +116,8 @@ jobs:
           SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
           SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: 'true'
           RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: '5673'
+          RABBITMQ_PORT: ${{ steps.isolated-infra.outputs.rabbit_port }}
+          RABBITMQ_MANAGEMENT_PORT: ${{ steps.isolated-infra.outputs.rabbit_management_port }}
           RABBITMQ_USERNAME: guest
           RABBITMQ_PASSWORD: guest
           OUTBOX_POLL_DELAY_MS: '250'
@@ -108,15 +126,18 @@ jobs:
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
           $ErrorActionPreference = 'Stop'
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
+          $rabbitManagementApi = "http://localhost:$($env:RABBITMQ_MANAGEMENT_PORT)/api"
           # GitHub Actions cleans up child processes at the end of each step.
           # Start Notification in this same E2E step so its listener remains alive
           # until Booking publishes and the notification is persisted.
           $notificationEnv = @{
-            DB_URL = 'jdbc:postgresql://localhost:5433/notification_db'
+            DB_URL = "jdbc:postgresql://localhost:$($env:POSTGRES_PORT)/notification_db"
             DB_USERNAME = 'postgres'
             DB_PASSWORD = 'postgres'
             RABBITMQ_HOST = 'localhost'
-            RABBITMQ_PORT = '5673'
+            RABBITMQ_PORT = $env:RABBITMQ_PORT
             RABBITMQ_USERNAME = 'guest'
             RABBITMQ_PASSWORD = 'guest'
             RABBITMQ_LISTENER_AUTO_STARTUP = 'true'
@@ -150,14 +171,14 @@ jobs:
           $consumerReady = $false
           for ($i = 0; $i -lt 60; $i++) {
             try {
-              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F/fixforward.notification-service.repair-job-status' -TimeoutSec 5
+              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F/fixforward.notification-service.repair-job-status" -TimeoutSec 5
               if ([int]$queueInfo.consumers -gt 0) { $consumerReady = $true; break }
             } catch { }
             Start-Sleep -Seconds 1
           }
           if (-not $consumerReady) {
             try {
-              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F/fixforward.notification-service.repair-job-status' -TimeoutSec 5
+              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F/fixforward.notification-service.repair-job-status" -TimeoutSec 5
               Write-Host ($queueInfo | ConvertTo-Json -Depth 8)
             } catch { Write-Host "RabbitMQ queue diagnostics failed: $($_.Exception.Message)" }
             Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
@@ -248,12 +269,10 @@ jobs:
           }
           # Use the RabbitMQ management HTTP API for bounded diagnostics. rabbitmqctl
           # can block on the Windows self-hosted runner even when AMQP is healthy.
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
-          $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           Write-Host 'RabbitMQ queue and binding state immediately after publication:'
-          $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F' -TimeoutSec 10
+          $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F" -TimeoutSec 10
           $queueDiagnostics | Select-Object name,messages,messages_ready,messages_unacknowledged,consumers | Format-Table | Out-String | Write-Host
-          $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/bindings/%2F/e/fixforward.events' -TimeoutSec 10
+          $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/bindings/%2F/e/fixforward.events" -TimeoutSec 10
           $bindingDiagnostics | Select-Object source,destination,destination_type,routing_key | Format-Table | Out-String | Write-Host
           if (($publishedOutboxRow -split '\|', 3)[0] -eq 'PENDING') {
             Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
@@ -276,10 +295,10 @@ jobs:
             docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c "SELECT * FROM notifications WHERE source_event_id='$eventId'"
             Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers), including dead-letter queue:'
             try {
-              $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/queues/%2F' -TimeoutSec 10
+              $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F" -TimeoutSec 10
               $queueDiagnostics | Select-Object name,messages,messages_ready,messages_unacknowledged,consumers | Format-Table | Out-String | Write-Host
               Write-Host 'RabbitMQ bindings:'
-              $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri 'http://localhost:15673/api/bindings/%2F/e/fixforward.events' -TimeoutSec 10
+              $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/bindings/%2F/e/fixforward.events" -TimeoutSec 10
               $bindingDiagnostics | Select-Object source,destination,destination_type,routing_key | Format-Table | Out-String | Write-Host
             } catch { Write-Host "RabbitMQ management diagnostics failed: $($_.Exception.Message)" }
             Write-Host 'Notification consumer logs:'
