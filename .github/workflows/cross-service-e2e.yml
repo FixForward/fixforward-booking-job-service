@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/R6.1-spring-boot-application
+      - fix/r6-e2e-rabbitmq-auth-main
   workflow_dispatch:
 
 jobs:
@@ -51,7 +52,7 @@ jobs:
           Remove-Item 'logs/*' -Force -ErrorAction SilentlyContinue
           docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
           $rabbitCookie = "fixforward-e2e-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
-          docker run -d --name fixforward-e2e-rabbitmq -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
+          docker run -d --name fixforward-e2e-rabbitmq -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -e RABBITMQ_DEFAULT_USER=fixforward-e2e -e RABBITMQ_DEFAULT_PASS=fixforward-e2e-password -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
           if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ container.' }
           docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 postgres:16
           if ($LASTEXITCODE -ne 0) { throw 'Could not start PostgreSQL container.' }
@@ -67,7 +68,7 @@ jobs:
           $output = "rabbit_port=$rabbitPort`nrabbit_management_port=$rabbitManagementPort`npostgres_port=$postgresPort`n"
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, [System.Text.UTF8Encoding]::new($false))
 
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('fixforward-e2e:fixforward-e2e-password'))
           $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           $rabbitManagementApi = "http://localhost:$rabbitManagementPort/api"
           $rabbitReady = $false
@@ -118,15 +119,15 @@ jobs:
           RABBITMQ_HOST: localhost
           RABBITMQ_PORT: ${{ steps.isolated-infra.outputs.rabbit_port }}
           RABBITMQ_MANAGEMENT_PORT: ${{ steps.isolated-infra.outputs.rabbit_management_port }}
-          RABBITMQ_USERNAME: guest
-          RABBITMQ_PASSWORD: guest
+          RABBITMQ_USERNAME: fixforward-e2e
+          RABBITMQ_PASSWORD: fixforward-e2e-password
           OUTBOX_POLL_DELAY_MS: '250'
           RABBITMQ_CONFIRM_TIMEOUT_MS: '5000'
           LOGGING_LEVEL_COM_FIXFORWARD_BOOKINGJOB_MESSAGING_OUTBOXPUBLISHER: DEBUG
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
           $ErrorActionPreference = 'Stop'
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('fixforward-e2e:fixforward-e2e-password'))
           $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           $rabbitManagementApi = "http://localhost:$($env:RABBITMQ_MANAGEMENT_PORT)/api"
           # GitHub Actions cleans up child processes at the end of each step.
@@ -138,8 +139,8 @@ jobs:
             DB_PASSWORD = 'postgres'
             RABBITMQ_HOST = 'localhost'
             RABBITMQ_PORT = $env:RABBITMQ_PORT
-            RABBITMQ_USERNAME = 'guest'
-            RABBITMQ_PASSWORD = 'guest'
+            RABBITMQ_USERNAME = 'fixforward-e2e'
+            RABBITMQ_PASSWORD = 'fixforward-e2e-password'
             RABBITMQ_LISTENER_AUTO_STARTUP = 'true'
             SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP = 'true'
             SERVER_PORT = '0'
