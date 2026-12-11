@@ -57,9 +57,10 @@ public class RepairJobController {
 
     @GetMapping("/{repairJobId}/completion-report")
     public ResponseEntity<RepairCompletionReportResponse> getCompletionReport(
-            @PathVariable UUID repairJobId
+            @PathVariable UUID repairJobId,
+            @RequestHeader("X-Authenticated-Customer-Id") UUID authenticatedCustomerId
     ) {
-        return ResponseEntity.ok(repairJobService.getCompletionReport(repairJobId));
+        return ResponseEntity.ok(repairJobService.getCompletionReport(repairJobId, authenticatedCustomerId));
     }
 
     @PostMapping("/{repairJobId}/customer-confirmation")
