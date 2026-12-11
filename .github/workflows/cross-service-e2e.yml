@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/R6.1-spring-boot-application
+      - fix/r6-e2e-management-auth
   workflow_dispatch:
 
 jobs:
