@@ -1,5 +1,4 @@
 name: Booking and Job Service CI
-# Executes unit tests and broker-backed outbox publisher integration tests.
 
 on:
   push:
@@ -8,58 +7,69 @@ on:
       - develop
       - feature/R6.1-spring-boot-application
       - feature/K5.12-quotation-accepted-consumer
+      - feature/R6.14-repair-completion-workflow
   pull_request:
     branches:
       - main
       - develop
       - feature/R6.1-spring-boot-application
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       RABBITMQ_CONTAINER: fixforward-ci-rabbitmq-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
+
       - name: Start isolated RabbitMQ
         id: rabbitmq
-        shell: powershell
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $rabbitCookie = "fixforward-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
-          docker run -d --name $env:RABBITMQ_CONTAINER -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
-          if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ for integration tests.' }
-          $container = docker inspect $env:RABBITMQ_CONTAINER | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $container) { throw 'Could not inspect the RabbitMQ container.' }
-          $rabbitPort = [int]$container[0].NetworkSettings.Ports.'5672/tcp'[0].HostPort
-          if (-not $rabbitPort) { throw 'Docker did not publish the RabbitMQ port.' }
-          $ready = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            $running = docker inspect --format '{{.State.Running}}' $env:RABBITMQ_CONTAINER 2>$null
-            if ($running -ne 'true') { docker logs $env:RABBITMQ_CONTAINER; throw 'RabbitMQ container stopped during startup.' }
-            $probeCommand = "docker exec $($env:RABBITMQ_CONTAINER) rabbitmq-diagnostics -q ping >NUL 2>&1"
-            & $env:ComSpec /d /c $probeCommand
-            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $ready) { docker logs $env:RABBITMQ_CONTAINER; throw 'RabbitMQ did not become ready.' }
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "port=$rabbitPort`n", [System.Text.UTF8Encoding]::new($false))
+          set -euo pipefail
+          docker run -d --name "$RABBITMQ_CONTAINER" \
+            -e RABBITMQ_DEFAULT_USER=fixforward-ci \
+            -e RABBITMQ_DEFAULT_PASS=fixforward-ci-password \
+            -p 127.0.0.1:5672:5672 \
+            rabbitmq:4-management
+          ready=false
+          for attempt in $(seq 1 60); do
+            if docker exec "$RABBITMQ_CONTAINER" rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$RABBITMQ_CONTAINER")" != "true" ]; then
+              docker logs "$RABBITMQ_CONTAINER"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            docker logs "$RABBITMQ_CONTAINER"
+            echo "RabbitMQ did not become ready" >&2
+            exit 1
+          fi
+
       - name: Run unit and RabbitMQ integration tests
-        shell: powershell
         env:
-          RABBITMQ_TEST_PORT: ${{ steps.rabbitmq.outputs.port }}
-        run: |
-          .\mvnw.cmd --batch-mode --no-transfer-progress clean verify
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          RABBITMQ_TEST_PORT: '5672'
+          RABBITMQ_HOST: localhost
+          RABBITMQ_USERNAME: fixforward-ci
+          RABBITMQ_PASSWORD: fixforward-ci-password
+        run: ./mvnw --batch-mode --no-transfer-progress clean verify
+
       - name: Stop RabbitMQ
         if: always()
-        shell: powershell
-        run: |
-          docker rm -f $env:RABBITMQ_CONTAINER 2>$null | Out-Null
+        shell: bash
+        run: docker rm -f "$RABBITMQ_CONTAINER" >/dev/null 2>&1 || true
