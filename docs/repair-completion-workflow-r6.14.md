@@ -4,7 +4,7 @@ The completion workflow is driven by the RepairJob state machine. A technician s
 
 ## Submit completion report
 
-`POST /api/v1/repair-jobs/{repairJobId}/completion-report`
+`POST /api/v1/repair-jobs/{repairJobId}/completion-report` (requires trusted `X-Authenticated-Technician-Id` header)
 
 ```json
 {
