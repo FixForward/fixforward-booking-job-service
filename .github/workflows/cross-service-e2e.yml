@@ -67,7 +67,7 @@ jobs:
           $output = "rabbit_port=$rabbitPort`nrabbit_management_port=$rabbitManagementPort`npostgres_port=$postgresPort`n"
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, [System.Text.UTF8Encoding]::new($false))
 
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('fixforward-e2e:fixforward-e2e-password'))
           $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           $rabbitManagementApi = "http://localhost:$rabbitManagementPort/api"
           $rabbitReady = $false
@@ -126,7 +126,7 @@ jobs:
           JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
         run: |
           $ErrorActionPreference = 'Stop'
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('guest:guest'))
+          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('fixforward-e2e:fixforward-e2e-password'))
           $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
           $rabbitManagementApi = "http://localhost:$($env:RABBITMQ_MANAGEMENT_PORT)/api"
           # GitHub Actions cleans up child processes at the end of each step.
