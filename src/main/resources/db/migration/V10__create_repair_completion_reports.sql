@@ -5,7 +5,7 @@ CREATE TABLE repair_completion_reports (
     technician_id UUID NOT NULL,
     work_performed VARCHAR(5000) NOT NULL,
     repair_cost NUMERIC(12,2) NOT NULL CHECK (repair_cost >= 0),
-    currency CHAR(3) NOT NULL,
+    currency VARCHAR(3) NOT NULL,
     warranty_applicable BOOLEAN NOT NULL DEFAULT FALSE,
     warranty_months INTEGER,
     warranty_terms VARCHAR(2000),
