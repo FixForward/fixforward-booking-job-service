@@ -60,7 +60,7 @@ class RepairCompletionWorkflowTests {
                 .andExpect(jsonPath("$.partsUsed.length()").value(2))
                 .andExpect(jsonPath("$.repairCost").value(75.00))
                 .andExpect(jsonPath("$.warrantyMonths").value(6))
-                .andExpect(jsonPath("$.customerConfirmedAt").doesNotExist());
+                .andExpect(jsonPath("$.customerConfirmedAt").value(org.hamcrest.Matchers.nullValue()));
 
         assertThat(repairJobRepository.findById(fixture.jobId()).orElseThrow().getStatus())
                 .isEqualTo("REPAIR_COMPLETED");
