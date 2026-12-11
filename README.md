@@ -259,7 +259,7 @@ A technician submits one completion report while the RepairJob is `REPAIR_IN_PRO
 
 `POST /api/v1/repair-jobs/{repairJobId}/completion-report`
 
-The report records work performed, itemised parts and quantities, unit costs, total repair cost/currency, and optional repair-warranty duration and terms. The technician ID is taken from the Booking assignment, not the request. Submission persists the report, advances the job to `REPAIR_COMPLETED`, appends status history and writes a versioned completion event to the transactional outbox in the same transaction. Duplicate reports are rejected.
+The report records work performed, itemised parts and quantities, unit costs, total repair cost/currency, and optional repair-warranty duration and terms. The technician ID is taken from the Booking assignment, not the request. The trusted gateway must strip client-supplied `X-Authenticated-Technician-Id` and inject the verified technician UUID; the service checks it against the assigned technician. Submission persists the report, advances the job to `REPAIR_COMPLETED`, appends status history and writes a versioned completion event to the transactional outbox in the same transaction. Duplicate reports are rejected.
 
 Retrieve the report with:
 
