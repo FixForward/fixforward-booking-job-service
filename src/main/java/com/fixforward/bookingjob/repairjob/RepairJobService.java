@@ -7,7 +7,6 @@ import com.fixforward.bookingjob.messaging.OutboxEventRepository;
 import com.fixforward.bookingjob.messaging.RepairJobStatusChangedEvent;
 import com.fixforward.bookingjob.messaging.RepairCompletionEvent;
 import java.time.Instant;
-import java.util.ArrayList;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -140,6 +139,11 @@ public class RepairJobService {
         if (!request.warrantyApplicable() && request.warrantyMonths() != null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "warrantyMonths must be omitted when warrantyApplicable is false");
+        }
+        if (request.warrantyApplicable()
+                && (request.warrantyTerms() == null || request.warrantyTerms().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "warrantyTerms is required when warrantyApplicable is true");
         }
 
         var parts = request.partsUsed().stream()
