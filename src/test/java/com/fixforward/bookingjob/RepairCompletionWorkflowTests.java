@@ -39,6 +39,7 @@ class RepairCompletionWorkflowTests {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
 
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -76,6 +77,7 @@ class RepairCompletionWorkflowTests {
     void rejectsCompletionReportOutsideRepairInProgress() throws Exception {
         Fixture fixture = createFixture("INSPECTION_IN_PROGRESS");
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isConflict());
         assertThat(completionReportRepository.findByRepairJobId(fixture.jobId())).isEmpty();
@@ -85,6 +87,7 @@ class RepairCompletionWorkflowTests {
     void rejectsReportWithoutAssignedTechnician() throws Exception {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS", false);
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isConflict());
     }
@@ -93,6 +96,7 @@ class RepairCompletionWorkflowTests {
     void rejectsWarrantyWithoutPositiveDuration() throws Exception {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validReport().replace("\"warrantyMonths\":6", "\"warrantyMonths\":0")))
                 .andExpect(status().isBadRequest());
@@ -102,9 +106,11 @@ class RepairCompletionWorkflowTests {
     void rejectsDuplicateCompletionReport() throws Exception {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isCreated());
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isConflict());
     }
@@ -113,6 +119,7 @@ class RepairCompletionWorkflowTests {
     void customerMustOwnBookingToConfirmAndConfirmationAdvancesLifecycle() throws Exception {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isCreated());
 
@@ -147,11 +154,16 @@ class RepairCompletionWorkflowTests {
     void completionReportCanBeRetrieved() throws Exception {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isCreated());
         mockMvc.perform(get("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workPerformed").value("Replaced the drain pump and tested two cycles."));
+    }
+
+    private String technicianHeader(Fixture fixture) {
+        return (fixture.technicianId() == null ? UUID.randomUUID() : fixture.technicianId()).toString();
     }
 
     private String validReport() {
