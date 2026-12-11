@@ -195,13 +195,17 @@ public class RepairJobService {
     }
 
     @Transactional(readOnly = true)
-    public RepairCompletionReportResponse getCompletionReport(UUID repairJobId) {
+    public RepairCompletionReportResponse getCompletionReport(UUID repairJobId, UUID authenticatedCustomerId) {
         if (!repairJobRepository.existsById(repairJobId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Repair job not found");
         }
         RepairCompletionReport report = completionReportRepository.findByRepairJobId(repairJobId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Completion report not found"));
+        if (authenticatedCustomerId == null
+                || !authenticatedCustomerId.equals(report.getRepairJob().getBooking().getCustomerId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Completion report not found");
+        }
         return RepairCompletionReportResponse.from(report);
     }
 
