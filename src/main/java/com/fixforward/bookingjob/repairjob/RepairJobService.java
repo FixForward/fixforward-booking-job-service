@@ -114,7 +114,7 @@ public class RepairJobService {
 
     @Transactional
     public RepairCompletionReportResponse submitCompletionReport(
-            UUID repairJobId, RepairCompletionReportRequest request
+            UUID repairJobId, UUID authenticatedTechnicianId, RepairCompletionReportRequest request
     ) {
         RepairJob repairJob = repairJobRepository.findById(repairJobId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repair job not found"));
@@ -126,6 +126,10 @@ public class RepairJobService {
         if (technicianId == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "A technician must be assigned before submitting a completion report");
+        }
+        if (!technicianId.equals(authenticatedTechnicianId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Only the technician assigned to this booking can submit its completion report");
         }
         if (completionReportRepository.findByRepairJobId(repairJobId).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
