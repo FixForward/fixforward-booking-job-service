@@ -151,13 +151,26 @@ class RepairCompletionWorkflowTests {
     }
 
     @Test
+    void rejectsCompletionReportFromTechnicianOtherThanAssignedTechnician() throws Exception {
+        Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
+        mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Technician-Id", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON).content(validReport()))
+                .andExpect(status().isForbidden());
+        assertThat(completionReportRepository.findByRepairJobId(fixture.jobId())).isEmpty();
+        assertThat(repairJobRepository.findById(fixture.jobId()).orElseThrow().getStatus())
+                .isEqualTo("REPAIR_IN_PROGRESS");
+    }
+
+    @Test
     void completionReportCanBeRetrieved() throws Exception {
         Fixture fixture = createFixture("REPAIR_IN_PROGRESS");
         mockMvc.perform(post("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
                         .header("X-Authenticated-Technician-Id", technicianHeader(fixture))
                         .contentType(MediaType.APPLICATION_JSON).content(validReport()))
                 .andExpect(status().isCreated());
-        mockMvc.perform(get("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId()))
+        mockMvc.perform(get("/api/v1/repair-jobs/{id}/completion-report", fixture.jobId())
+                        .header("X-Authenticated-Customer-Id", fixture.customerId().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workPerformed").value("Replaced the drain pump and tested two cycles."));
     }
