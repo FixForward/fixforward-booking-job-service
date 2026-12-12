@@ -2,6 +2,7 @@ package com.fixforward.bookingjob;
 
 import com.fixforward.bookingjob.booking.Booking;
 import com.fixforward.bookingjob.booking.BookingRepository;
+import com.fixforward.bookingjob.booking.ProviderIdentityClient;
 import com.fixforward.bookingjob.repairjob.RepairJob;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import com.fixforward.bookingjob.repairjob.RepairJobStatusHistory;
@@ -17,6 +18,7 @@ import com.fixforward.bookingjob.quotation.QuotationSnapshotClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -65,6 +67,13 @@ class BookingJobServiceApplicationTests {
     @Autowired private QuotationAcceptedEventProcessor quotationAcceptedEventProcessor;
     @Autowired private ProcessedQuotationEventRepository processedQuotationEventRepository;
     @MockitoBean private QuotationSnapshotClient quotationSnapshotClient;
+    @MockitoBean private ProviderIdentityClient providerIdentityClient;
+    private static final UUID TEST_PROVIDER_ID = UUID.fromString("a73e7c5a-9bd5-4bd8-a6cc-1c1b2a7b9e10");
+
+    @BeforeEach
+    void configureProviderIdentity() {
+        when(providerIdentityClient.getProviderId("Bearer test-provider-token")).thenReturn(TEST_PROVIDER_ID);
+    }
 
     @Test
     @Transactional
@@ -257,7 +266,7 @@ class BookingJobServiceApplicationTests {
         booking.setCustomerId(UUID.randomUUID());
         booking.setRepairRequestId(UUID.randomUUID());
         booking.setQuotationId(UUID.randomUUID());
-        booking.setProviderId(UUID.randomUUID());
+        booking.setProviderId(TEST_PROVIDER_ID);
         booking.setStatus("BOOKING_CONFIRMED");
         Booking saved = bookingRepository.saveAndFlush(booking);
         RepairJob repairJob = RepairJob.create(saved, "BOOKING_CONFIRMED");
