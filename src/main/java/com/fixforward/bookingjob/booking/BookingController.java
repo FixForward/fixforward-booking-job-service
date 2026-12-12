@@ -10,13 +10,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.UUID;
+import java.util.UUID;\nimport java.util.List;\nimport org.springframework.web.bind.annotation.GetMapping;\nimport org.springframework.web.bind.annotation.RequestHeader;\nimport org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/v1/bookings")
 public class BookingController {
 
-    private final BookingService bookingService;
+    private final BookingService bookingService;\n    private final ProviderBookingQueryService providerBookingQueryService;
 
     public BookingController(BookingService bookingService) {
         this.bookingService = bookingService;
