@@ -59,6 +59,8 @@ class ProviderBookingQueryIntegrationTests {
 
     @Test
     void rejectsMalformedProviderToken() throws Exception {
+        when(providerIdentityClient.getProviderId("not-a-bearer-token"))
+                .thenThrow(new IllegalArgumentException("A bearer access token is required"));
         mockMvc.perform(get("/api/v1/bookings/provider")
                         .header("Authorization", "not-a-bearer-token"))
                 .andExpect(status().isUnauthorized());
