@@ -5,14 +5,10 @@ on:
     branches:
       - main
       - develop
-      - feature/R6.1-spring-boot-application
-      - feature/K5.12-quotation-accepted-consumer
-      - feature/R6.14-repair-completion-workflow
   pull_request:
     branches:
       - main
       - develop
-      - feature/R6.1-spring-boot-application
 
 permissions:
   contents: read
