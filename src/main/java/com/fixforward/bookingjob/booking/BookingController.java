@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.util.UUID;
 import java.util.List;
@@ -22,27 +23,32 @@ public class BookingController {
 
     private final BookingService bookingService;
     private final ProviderBookingQueryService providerBookingQueryService;
+    private final ProviderIdentityClient providerIdentityClient;
 
     public BookingController(
             BookingService bookingService,
-            ProviderBookingQueryService providerBookingQueryService) {
+            ProviderBookingQueryService providerBookingQueryService,
+            ProviderIdentityClient providerIdentityClient) {
         this.bookingService = bookingService;
         this.providerBookingQueryService = providerBookingQueryService;
+        this.providerIdentityClient = providerIdentityClient;
     }
 
     /** Provider-owned bookings and their associated repair-job summaries. */
     @GetMapping("/provider")
     public List<ProviderBookingResponse> getProviderBookings(
-            @RequestHeader(value = "X-Authenticated-Provider-Id", required = false) String providerIdHeader) {
-        if (providerIdHeader == null || providerIdHeader.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED, "Authenticated provider identity is missing");
+            @RequestHeader(value = "Authorization", required = false) String authorizationHeader) {
+        if (authorizationHeader == null || authorizationHeader.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is missing");
         }
         try {
-            return providerBookingQueryService.getProviderBookings(UUID.fromString(providerIdHeader));
+            UUID providerId = providerIdentityClient.getProviderId(authorizationHeader);
+            return providerBookingQueryService.getProviderBookings(providerId);
         } catch (IllegalArgumentException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED, "Authenticated provider identity is invalid");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is invalid");
+        } catch (RestClientResponseException exception) {
+            throw new ResponseStatusException(exception.getStatusCode(),
+                    "Provider identity could not be verified by Provider Service");
         }
     }
 
