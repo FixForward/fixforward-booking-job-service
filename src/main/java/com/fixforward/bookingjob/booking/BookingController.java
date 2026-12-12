@@ -76,7 +76,11 @@ public class BookingController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is missing");
         }
         try {
-            return providerIdentityClient.getProviderId(authorizationHeader);
+            UUID providerId = providerIdentityClient.getProviderId(authorizationHeader);
+            if (providerId == null) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider profile is missing");
+            }
+            return providerId;
         } catch (IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is invalid");
         } catch (RestClientResponseException exception) {
