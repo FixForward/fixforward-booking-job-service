@@ -7,5 +7,5 @@ import java.util.UUID;
 
 public interface RepairJobRepository extends JpaRepository<RepairJob, UUID> {
 
-    Optional<RepairJob> findByBookingId(UUID bookingId);
+    Optional<RepairJob> findByBookingId(UUID bookingId);\n\n    java.util.List<RepairJob> findAllByBooking_IdIn(java.util.Collection<UUID> bookingIds);
 }
