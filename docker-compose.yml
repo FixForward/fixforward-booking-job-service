@@ -23,6 +23,7 @@ services:
       DB_URL: jdbc:postgresql://booking-postgres:5432/booking_job_db
       DB_USERNAME: booking_user
       DB_PASSWORD: booking_password
+      PROVIDER_SERVICE_URL: ${PROVIDER_SERVICE_URL:-http://host.docker.internal:8083}
       RABBITMQ_HOST: host.docker.internal
       RABBITMQ_PORT: "5672"
       RABBITMQ_USERNAME: fixforward-ci

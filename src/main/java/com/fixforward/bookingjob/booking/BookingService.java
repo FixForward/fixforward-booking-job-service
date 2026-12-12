@@ -69,7 +69,7 @@ public class BookingService {
     }
 
     @Transactional
-    public Booking scheduleAppointment(UUID bookingId, AppointmentSchedulingRequest request) {
+    public Booking scheduleAppointment(UUID bookingId, UUID providerId, AppointmentSchedulingRequest request) {
         if (request.appointmentDate().isBefore(LocalDate.now())) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -83,6 +83,7 @@ public class BookingService {
                         "Booking not found"
                 ));
 
+        requireProviderOwnership(booking, providerId);
         booking.setAppointmentDate(request.appointmentDate());
         booking.setTimeSlot(request.timeSlot());
 
@@ -90,14 +91,22 @@ public class BookingService {
     }
 
     @Transactional
-    public Booking assignTechnician(UUID bookingId, TechnicianAssignmentRequest request) {
+    public Booking assignTechnician(UUID bookingId, UUID providerId, TechnicianAssignmentRequest request) {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Booking not found"
                 ));
 
+        requireProviderOwnership(booking, providerId);
         booking.setTechnicianId(request.technicianId());
         return bookingRepository.saveAndFlush(booking);
+    }
+
+    private void requireProviderOwnership(Booking booking, UUID providerId) {
+        if (providerId == null || !providerId.equals(booking.getProviderId())) {
+            // Hide the existence of bookings owned by another provider.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found");
+        }
     }
 }

@@ -270,3 +270,13 @@ The customer confirms completion with:
 The trusted API gateway must strip client-supplied `X-Authenticated-Customer-Id` headers and inject the verified customer UUID from the access token. The service checks it against the Booking's customer ID. The header is an identity propagation contract, not standalone authentication. Confirmation advances the job to `CUSTOMER_CONFIRMATION`, records customer/time/notes, appends status history and writes a second outbox event atomically. A repeated confirmation from the same customer is idempotent.
 
 The event route is `repair-job.completion.v1` on the shared `fixforward.events` exchange. It includes the repair-request reference and full completion data so downstream integrations can update service history. **Product Passport write-through is not yet claimed as complete:** the current accepted-quotation snapshot does not include a product ID, while Product Service's existing history API requires a customer-owned product ID and customer JWT. The downstream Repair Request/Product identity resolution and trusted service-to-service write contract must be completed before the Passport history is updated. See [R6.14 workflow and event contract](docs/repair-completion-workflow-r6.14.md).
+
+
+## Provider booking and job list (R9)
+
+Providers can retrieve bookings and their associated repair-job summaries using:
+
+`GET /api/v1/bookings/provider`
+
+The service forwards the original signed Authorization bearer token to Provider Service `GET /api/providers/me`, which verifies the provider role and resolves the provider profile ID from the authenticated account. It does not trust a browser-supplied provider ID or provider identity header. The service returns booking IDs, repair-request and quotation references, customer reference, assigned technician, appointment details, booking status and an optional associated repair-job summary. The endpoint does not accept provider IDs in query parameters or request bodies. Direct service access must remain network-restricted to trusted infrastructure; identity headers are not an independent authentication mechanism.
+The provider list forwards the original signed Authorization bearer token to Provider Service `GET /api/providers/me` to resolve the provider profile ID; it does not trust an `X-Authenticated-Provider-Id` header or browser-supplied provider ID. Provider Service must have RS256 Identity user-token validation enabled and correctly configured for the Identity JWKS URI, issuer and `fixforward-api` audience. The Booking and Job Service requires the `PROVIDER_SERVICE_URL` setting to point to Provider Service.
