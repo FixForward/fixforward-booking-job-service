@@ -1,5 +1,9 @@
 name: Booking to Notification Cross-Service E2E
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
