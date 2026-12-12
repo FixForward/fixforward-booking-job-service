@@ -2,6 +2,7 @@ package com.fixforward.bookingjob;
 
 import com.fixforward.bookingjob.booking.Booking;
 import com.fixforward.bookingjob.booking.BookingRepository;
+import com.fixforward.bookingjob.booking.ProviderIdentityClient;
 import com.fixforward.bookingjob.repairjob.RepairJob;
 import com.fixforward.bookingjob.repairjob.RepairJobRepository;
 import org.junit.jupiter.api.Test;
@@ -9,11 +10,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;\nimport org.springframework.test.context.bean.override.mockito.MockitoBean;\nimport static org.mockito.Mockito.when;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
 
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,12 +27,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ProviderBookingQueryIntegrationTests {
     @Autowired MockMvc mockMvc;
     @Autowired BookingRepository bookingRepository;
-    @Autowired RepairJobRepository repairJobRepository;\n    @MockitoBean ProviderIdentityClient providerIdentityClient;
+    @Autowired RepairJobRepository repairJobRepository;
+    @MockitoBean ProviderIdentityClient providerIdentityClient;
 
     @Test
     void returnsOnlyBookingsAndJobsForAuthenticatedProvider() throws Exception {
         UUID providerId = UUID.randomUUID();
-        UUID otherProviderId = UUID.randomUUID();\n        when(providerIdentityClient.getProviderId("Bearer provider-token")).thenReturn(providerId);
+        UUID otherProviderId = UUID.randomUUID();
+        when(providerIdentityClient.getProviderId("Bearer provider-token")).thenReturn(providerId);
         Booking owned = createBooking(providerId);
         RepairJob job = repairJobRepository.saveAndFlush(
                 RepairJob.create(owned, "BOOKING_CONFIRMED"));
@@ -46,22 +51,24 @@ class ProviderBookingQueryIntegrationTests {
     }
 
     @Test
-    void rejectsMissingProviderIdentity() throws Exception {
+    void rejectsMissingProviderToken() throws Exception {
         mockMvc.perform(get("/api/v1/bookings/provider"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void rejectsMalformedProviderIdentity() throws Exception {
+    void rejectsMalformedProviderToken() throws Exception {
         mockMvc.perform(get("/api/v1/bookings/provider")
-                        .header("X-Authenticated-Provider-Id", "not-a-uuid"))
+                        .header("Authorization", "not-a-bearer-token"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     void returnsEmptyListWhenProviderHasNoBookings() throws Exception {
+        UUID providerId = UUID.randomUUID();
+        when(providerIdentityClient.getProviderId("Bearer provider-token")).thenReturn(providerId);
         mockMvc.perform(get("/api/v1/bookings/provider")
-                        .header("X-Authenticated-Provider-Id", UUID.randomUUID().toString()))
+                        .header("Authorization", "Bearer provider-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
     }
