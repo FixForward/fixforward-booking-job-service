@@ -1,11 +1,39 @@
 services:
   booking-postgres:
     image: postgres:16-alpine
-    environment: {POSTGRES_DB: booking_job_db, POSTGRES_USER: booking_user, POSTGRES_PASSWORD: booking_password}
-    ports: ["55436:5432"]
-    healthcheck: {test: ["CMD-SHELL", "pg_isready -U booking_user -d booking_job_db"], interval: 5s, timeout: 5s, retries: 10}
+    environment:
+      POSTGRES_DB: booking_job_db
+      POSTGRES_USER: booking_user
+      POSTGRES_PASSWORD: booking_password
+    ports:
+      - "55436:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking_user -d booking_job_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   booking-service:
     build: .
-    depends_on: {booking-postgres: {condition: service_healthy}}
-    environment: {SERVER_PORT: 8086, DB_URL: jdbc:postgresql://booking-postgres:5432/booking_job_db, DB_USERNAME: booking_user, DB_PASSWORD: booking_password}
-    ports: ["8086:8086"]
+    depends_on:
+      booking-postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8086"
+      DB_URL: jdbc:postgresql://booking-postgres:5432/booking_job_db
+      DB_USERNAME: booking_user
+      DB_PASSWORD: booking_password
+      RABBITMQ_HOST: host.docker.internal
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USERNAME: fixforward-ci
+      RABBITMQ_PASSWORD: fixforward-ci-password
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8086:8086"
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8086/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 6

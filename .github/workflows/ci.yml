@@ -1,65 +1,106 @@
 name: Booking and Job Service CI
-# Executes unit tests and broker-backed outbox publisher integration tests.
 
 on:
   push:
-    branches:
-      - main
-      - develop
-      - feature/R6.1-spring-boot-application
-      - feature/K5.12-quotation-accepted-consumer
+    branches: [main, develop, "feature/**"]
   pull_request:
-    branches:
-      - main
-      - develop
-      - feature/R6.1-spring-boot-application
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: booking-job-ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   test:
-    runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      rabbitmq:
+        image: rabbitmq:3.13-management
+        env:
+          RABBITMQ_DEFAULT_USER: fixforward-ci
+          RABBITMQ_DEFAULT_PASS: fixforward-ci-password
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
     env:
-      RABBITMQ_CONTAINER: fixforward-ci-rabbitmq-${{ github.run_id }}-${{ github.run_attempt }}
+      RABBITMQ_TEST_PORT: "5672"
+      RABBITMQ_HOST: 127.0.0.1
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USERNAME: fixforward-ci
+      RABBITMQ_PASSWORD: fixforward-ci-password
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Java 21
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
           cache: maven
-      - name: Start isolated RabbitMQ
-        id: rabbitmq
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $rabbitCookie = "fixforward-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
-          docker run -d --name $env:RABBITMQ_CONTAINER -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
-          if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ for integration tests.' }
-          $container = docker inspect $env:RABBITMQ_CONTAINER | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $container) { throw 'Could not inspect the RabbitMQ container.' }
-          $rabbitPort = [int]$container[0].NetworkSettings.Ports.'5672/tcp'[0].HostPort
-          if (-not $rabbitPort) { throw 'Docker did not publish the RabbitMQ port.' }
-          $ready = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            $running = docker inspect --format '{{.State.Running}}' $env:RABBITMQ_CONTAINER 2>$null
-            if ($running -ne 'true') { docker logs $env:RABBITMQ_CONTAINER; throw 'RabbitMQ container stopped during startup.' }
-            $probeCommand = "docker exec $($env:RABBITMQ_CONTAINER) rabbitmq-diagnostics -q ping >NUL 2>&1"
-            & $env:ComSpec /d /c $probeCommand
-            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $ready) { docker logs $env:RABBITMQ_CONTAINER; throw 'RabbitMQ did not become ready.' }
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "port=$rabbitPort`n", [System.Text.UTF8Encoding]::new($false))
+
       - name: Run unit and RabbitMQ integration tests
-        shell: powershell
-        env:
-          RABBITMQ_TEST_PORT: ${{ steps.rabbitmq.outputs.port }}
         run: |
-          .\mvnw.cmd --batch-mode --no-transfer-progress clean verify
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Stop RabbitMQ
+          chmod +x ./mvnw
+          ./mvnw --batch-mode --no-transfer-progress clean verify
+
+      - name: Build Booking and Job Docker image
+        run: docker build --pull --progress=plain --tag fixforward/booking-job-service:${{ github.sha }} .
+
+      - name: Validate Compose configuration
+        run: |
+          export DB_PASSWORD=booking_password
+          export RABBITMQ_USERNAME=fixforward-ci
+          export RABBITMQ_PASSWORD=fixforward-ci-password
+          docker compose config --quiet
+
+      - name: Start Compose runtime and verify non-root readiness
+        run: |
+          set -euo pipefail
+          export DB_PASSWORD=booking_password
+          export RABBITMQ_USERNAME=fixforward-ci
+          export RABBITMQ_PASSWORD=fixforward-ci-password
+          docker compose up --build --detach
+          container="$(docker compose ps --quiet booking-service)"
+          test -n "$container"
+          healthy=false
+          for attempt in $(seq 1 75); do
+            state="$(docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null || true)"
+            if [ "$state" = healthy ]; then healthy=true; break; fi
+            running="$(docker inspect --format='{{.State.Running}}' "$container" 2>/dev/null || echo false)"
+            if [ "$running" != true ]; then
+              docker compose logs --no-color booking-service
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != true ]; then
+            docker compose logs --no-color booking-service
+            echo "Booking and Job Service did not become healthy."
+            exit 1
+          fi
+          uid="$(docker exec "$container" id -u)"
+          test "$uid" = 10001 || { echo "Expected non-root uid 10001, got $uid"; exit 1; }
+          curl --fail --silent --show-error http://127.0.0.1:8086/actuator/health/readiness
+
+      - name: Collect Compose diagnostics
+        if: failure()
+        run: |
+          docker compose ps || true
+          docker compose logs --no-color || true
+
+      - name: Stop Compose stack
         if: always()
-        shell: powershell
         run: |
-          docker rm -f $env:RABBITMQ_CONTAINER 2>$null | Out-Null
+          export DB_PASSWORD=booking_password
+          export RABBITMQ_USERNAME=fixforward-ci
+          export RABBITMQ_PASSWORD=fixforward-ci-password
+          docker compose down --volumes --remove-orphans || true

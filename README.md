@@ -252,3 +252,21 @@ A scheduled relay polls unpublished rows and publishes persistent JSON messages 
 The relay interval is configurable with `OUTBOX_POLL_DELAY_MS` (default: 1000 ms). RabbitMQ connection settings use `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD`. The service declares the shared durable topic exchange; consuming services own their queues and bindings.
 
 The Notification Service owns a dedicated queue bound to this route. It persists one customer-only in-app `REPAIR_JOB_UPDATE` notification per event, deduplicating redeliveries by event ID. Provider, technician, admin and email notifications are outside this initial integration scope.
+
+## Repair completion workflow (R6.14)
+
+A technician submits one completion report while the RepairJob is `REPAIR_IN_PROGRESS`:
+
+`POST /api/v1/repair-jobs/{repairJobId}/completion-report`
+
+The report records work performed, itemised parts and quantities, unit costs, total repair cost/currency, and optional repair-warranty duration and terms. The technician ID is taken from the Booking assignment, not the request. The trusted gateway must strip client-supplied `X-Authenticated-Technician-Id` and inject the verified technician UUID; the service checks it against the assigned technician. Submission persists the report, advances the job to `REPAIR_COMPLETED`, appends status history and writes a versioned completion event to the transactional outbox in the same transaction. Duplicate reports are rejected.
+
+Retrieve the report with `GET /api/v1/repair-jobs/{repairJobId}/completion-report`. The trusted gateway injects `X-Authenticated-Customer-Id`; the service verifies Booking ownership.
+
+The customer confirms completion with:
+
+`POST /api/v1/repair-jobs/{repairJobId}/customer-confirmation`
+
+The trusted API gateway must strip client-supplied `X-Authenticated-Customer-Id` headers and inject the verified customer UUID from the access token. The service checks it against the Booking's customer ID. The header is an identity propagation contract, not standalone authentication. Confirmation advances the job to `CUSTOMER_CONFIRMATION`, records customer/time/notes, appends status history and writes a second outbox event atomically. A repeated confirmation from the same customer is idempotent.
+
+The event route is `repair-job.completion.v1` on the shared `fixforward.events` exchange. It includes the repair-request reference and full completion data so downstream integrations can update service history. **Product Passport write-through is not yet claimed as complete:** the current accepted-quotation snapshot does not include a product ID, while Product Service's existing history API requires a customer-owned product ID and customer JWT. The downstream Repair Request/Product identity resolution and trusted service-to-service write contract must be completed before the Passport history is updated. See [R6.14 workflow and event contract](docs/repair-completion-workflow-r6.14.md).

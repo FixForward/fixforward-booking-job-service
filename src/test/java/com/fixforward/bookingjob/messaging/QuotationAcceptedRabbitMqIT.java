@@ -23,8 +23,8 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(properties = {
         "spring.rabbitmq.host=localhost",
         "spring.rabbitmq.port=${RABBITMQ_TEST_PORT:5672}",
-        "spring.rabbitmq.username=guest",
-        "spring.rabbitmq.password=guest",
+        "spring.rabbitmq.username=${RABBITMQ_USERNAME:guest}",
+        "spring.rabbitmq.password=${RABBITMQ_PASSWORD:guest}",
         "spring.rabbitmq.dynamic=true",
         "fixforward.messaging.quotation-consumer-enabled=true",
         "spring.rabbitmq.listener.simple.retry.enabled=true",

@@ -20,8 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
         "spring.rabbitmq.host=localhost",
         "spring.rabbitmq.port=${RABBITMQ_TEST_PORT:5672}",
-        "spring.rabbitmq.username=guest",
-        "spring.rabbitmq.password=guest",
+        "spring.rabbitmq.username=${RABBITMQ_USERNAME:guest}",
+        "spring.rabbitmq.password=${RABBITMQ_PASSWORD:guest}",
         "spring.rabbitmq.dynamic=true",
         "spring.rabbitmq.publisher-confirm-type=correlated",
         "spring.rabbitmq.publisher-returns=true",
