@@ -1,374 +1,197 @@
 name: Booking to Notification Cross-Service E2E
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
-
 on:
   push:
     branches:
-      - feature/R6.1-spring-boot-application
       - fix/r6-e2e-rabbitmq-auth-main
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: booking-notification-e2e-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   booking-notification-e2e:
-    # This job runs only on the dedicated Windows runner registered to this repository.
-    runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 35
+    name: GitHub-hosted Linux Docker cross-service E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Check out Booking and Job Service
         uses: actions/checkout@v4
         with:
           path: booking
 
-      - name: Validate cross-repository checkout credential
-        shell: powershell
-        env:
-          CROSS_REPO_READ_TOKEN: ${{ secrets.CROSS_REPO_READ_TOKEN }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CROSS_REPO_READ_TOKEN)) {
-            throw "Missing repository secret CROSS_REPO_READ_TOKEN. It must have Contents: Read access to FixForward/fixforward-notification-service."
-          }
-
       - name: Check out Notification Service consumer branch
-        uses: actions/checkout@v4
+        run: |
+          git clone --depth 1 --branch feature/R7-final-implementation \
+            https://github.com/FixForward/fixforward-notification-service.git notification
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
         with:
-          repository: FixForward/fixforward-notification-service
-          ref: feature/R7-final-implementation
-          path: notification
-          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          distribution: temurin
+          java-version: "21"
+          cache: maven
 
-      - name: Ensure Docker Desktop Linux engine is running
-        shell: powershell
+      - name: Build Booking and Notification Docker images
         run: |
-          $ErrorActionPreference = 'Continue'
-          $engineReady = $false
-          & docker info --format '{{.ServerVersion}}' 2>&1 | Out-Null
-          if ($LASTEXITCODE -eq 0) { $engineReady = $true }
-          if (-not $engineReady) {
-            $service = Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
-            if ($service -and $service.Status -ne 'Running') {
-              try { Start-Service -Name 'com.docker.service' -ErrorAction Stop } catch {
-                Write-Warning "Could not start Docker Desktop service automatically: $_"
-              }
-            }
-            $desktopCandidates = @(
-              "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe",
-              "$env:LOCALAPPDATA\Programs\Docker\Docker\Docker Desktop.exe"
-            )
-            $desktop = $desktopCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-            Write-Host "Docker Desktop executable: $desktop"
-            if ($desktop) {
-              try { Start-Process -FilePath $desktop } catch {
-                Write-Warning "Could not launch Docker Desktop automatically: $_"
-              }
-            }
-            for ($attempt = 0; $attempt -lt 90; $attempt++) {
-              & docker info --format '{{.ServerVersion}}' 2>&1 | Out-Null
-              if ($LASTEXITCODE -eq 0) { $engineReady = $true; break }
-              Start-Sleep -Seconds 2
-            }
-          }
-          if (-not $engineReady) {
-            & docker context ls
-            throw 'Docker Desktop Linux engine is unavailable. Install Docker Desktop system-wide and ensure the runner account can access docker.exe, or run the GitHub runner interactively under the Docker-enabled account.'
-          }
-          docker version
-
-      - name: Verify local toolchain and Docker engine
-        shell: powershell
-        run: |
-          java -version
-          mvn -version
-          docker version
-          docker info | Out-Null
-
-      - name: Start isolated RabbitMQ and PostgreSQL containers
-        id: isolated-infra
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path logs | Out-Null
-          Remove-Item 'logs/*' -Force -ErrorAction SilentlyContinue
-          if (Get-Command docker -ErrorAction SilentlyContinue) {
-            docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
-          } else {
-            Write-Host 'Docker CLI unavailable; container cleanup skipped.'
-          }
-          $rabbitCookie = "fixforward-e2e-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
-          docker run -d --name fixforward-e2e-rabbitmq -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -e RABBITMQ_DEFAULT_USER=fixforward-e2e -e RABBITMQ_DEFAULT_PASS=fixforward-e2e-password -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
-          if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ container.' }
-          docker run -d --name fixforward-e2e-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 postgres:16
-          if ($LASTEXITCODE -ne 0) { throw 'Could not start PostgreSQL container.' }
-
-          $rabbitContainer = docker inspect fixforward-e2e-rabbitmq | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $rabbitContainer) { throw 'Could not inspect the RabbitMQ container.' }
-          $postgresContainer = docker inspect fixforward-e2e-postgres | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $postgresContainer) { throw 'Could not inspect the PostgreSQL container.' }
-          $rabbitPort = [int]$rabbitContainer[0].NetworkSettings.Ports.'5672/tcp'[0].HostPort
-          $rabbitManagementPort = [int]$rabbitContainer[0].NetworkSettings.Ports.'15672/tcp'[0].HostPort
-          $postgresPort = [int]$postgresContainer[0].NetworkSettings.Ports.'5432/tcp'[0].HostPort
-          if (-not $rabbitPort -or -not $rabbitManagementPort -or -not $postgresPort) { throw 'Docker did not publish all required container ports.' }
-          $output = "rabbit_port=$rabbitPort`nrabbit_management_port=$rabbitManagementPort`npostgres_port=$postgresPort`n"
-          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $output, [System.Text.UTF8Encoding]::new($false))
-
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('fixforward-e2e:fixforward-e2e-password'))
-          $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
-          $rabbitManagementApi = "http://localhost:$rabbitManagementPort/api"
-          $rabbitReady = $false
-          for ($i = 0; $i -lt 90; $i++) {
-            try {
-              $overview = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/overview" -TimeoutSec 3
-              if ($overview.rabbitmq_version) { $rabbitReady = $true; break }
-            } catch { }
-            $running = docker inspect --format '{{.State.Running}}' fixforward-e2e-rabbitmq 2>$null
-            if ($running -ne 'true') { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ container stopped unexpectedly.' }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $rabbitReady) { docker logs fixforward-e2e-rabbitmq; throw 'RabbitMQ management API did not become ready.' }
-
-          $postgresReady = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            docker exec fixforward-e2e-postgres pg_isready -U postgres *> $null
-            if ($LASTEXITCODE -eq 0) { $postgresReady = $true; break }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $postgresReady) { docker logs fixforward-e2e-postgres; throw 'PostgreSQL did not become ready.' }
-
-          docker exec fixforward-e2e-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE booking_job_db'
-          docker exec fixforward-e2e-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE notification_db'
-
-      - name: Build both services
-        shell: powershell
-        env:
-          MAVEN_OPTS: -Xmx768m
-        run: |
-          $ErrorActionPreference = 'Stop'
-          mvn -B -ntp -f notification/pom.xml clean package -DskipTests
-          if ($LASTEXITCODE -ne 0) { throw 'Notification Service build failed.' }
+          set -euo pipefail
           mvn -B -ntp -f booking/pom.xml clean package -DskipTests
-          if ($LASTEXITCODE -ne 0) { throw 'Booking and Job Service build failed.' }
+          docker build --pull --progress=plain -t fixforward/booking-job:e2e booking
+          docker build --pull --progress=plain -t fixforward/notification:e2e notification
 
-      - name: Start Booking Service and verify the real cross-service event
-        shell: powershell
-        env:
-          DB_URL: jdbc:postgresql://localhost:${{ steps.isolated-infra.outputs.postgres_port }}/booking_job_db
-          POSTGRES_PORT: ${{ steps.isolated-infra.outputs.postgres_port }}
-          DB_USERNAME: postgres
-          DB_PASSWORD: postgres
-          SERVER_PORT: '8086'
-          SPRING_FLYWAY_ENABLED: 'false'
-          SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
-          SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP: 'true'
-          RABBITMQ_HOST: localhost
-          RABBITMQ_PORT: ${{ steps.isolated-infra.outputs.rabbit_port }}
-          RABBITMQ_MANAGEMENT_PORT: ${{ steps.isolated-infra.outputs.rabbit_management_port }}
-          RABBITMQ_USERNAME: fixforward-e2e
-          RABBITMQ_PASSWORD: fixforward-e2e-password
-          OUTBOX_POLL_DELAY_MS: '250'
-          RABBITMQ_CONFIRM_TIMEOUT_MS: '5000'
-          LOGGING_LEVEL_COM_FIXFORWARD_BOOKINGJOB_MESSAGING_OUTBOXPUBLISHER: DEBUG
-          JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata
+      - name: Start isolated PostgreSQL and RabbitMQ
         run: |
-          $ErrorActionPreference = 'Stop'
-          $rabbitAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('fixforward-e2e:fixforward-e2e-password'))
-          $rabbitHeaders = @{ Authorization = "Basic $rabbitAuth" }
-          $rabbitManagementApi = "http://localhost:$($env:RABBITMQ_MANAGEMENT_PORT)/api"
-          # GitHub Actions cleans up child processes at the end of each step.
-          # Start Notification in this same E2E step so its listener remains alive
-          # until Booking publishes and the notification is persisted.
-          $notificationEnv = @{
-            DB_URL = "jdbc:postgresql://localhost:$($env:POSTGRES_PORT)/notification_db"
-            DB_USERNAME = 'postgres'
-            DB_PASSWORD = 'postgres'
-            RABBITMQ_HOST = 'localhost'
-            RABBITMQ_PORT = $env:RABBITMQ_PORT
-            RABBITMQ_USERNAME = 'fixforward-e2e'
-            RABBITMQ_PASSWORD = 'fixforward-e2e-password'
-            RABBITMQ_LISTENER_AUTO_STARTUP = 'true'
-            SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP = 'true'
-            SERVER_PORT = '0'
-            JAVA_TOOL_OPTIONS = '-Xms128m -Xmx512m -Duser.timezone=Asia/Kolkata'
-          }
-          $savedEnv = @{}
-          foreach ($key in $notificationEnv.Keys) {
-            $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
-            [Environment]::SetEnvironmentVariable($key, $notificationEnv[$key], 'Process')
-          }
-          $notificationArgs = @('-jar', 'notification/target/notification-service-0.0.1-SNAPSHOT.jar', '--spring.rabbitmq.listener.simple.auto-startup=true', '--logging.level.org.springframework.amqp.rabbit.listener=DEBUG')
-          $notificationProcess = Start-Process -FilePath java -ArgumentList $notificationArgs -PassThru -RedirectStandardOutput 'logs/notification.log' -RedirectStandardError 'logs/notification-error.log'
-          Set-Content -Path notification.pid -Value $notificationProcess.Id
-          foreach ($key in $notificationEnv.Keys) {
-            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key], 'Process')
-          }
+          set -euo pipefail
+          docker network create fixforward-e2e
+          docker run -d --name fixforward-e2e-postgres --network fixforward-e2e \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_DB=booking_job_db postgres:16
+          docker run -d --name fixforward-e2e-rabbitmq --network fixforward-e2e \
+            -e RABBITMQ_DEFAULT_USER=fixforward-e2e \
+            -e RABBITMQ_DEFAULT_PASS=fixforward-e2e-password \
+            rabbitmq:4-management
+          for i in $(seq 1 60); do
+            if docker exec fixforward-e2e-postgres pg_isready -U postgres -d booking_job_db >/dev/null 2>&1; then break; fi
+            if [ "$i" -eq 60 ]; then docker logs fixforward-e2e-postgres; exit 1; fi
+            sleep 2
+          done
+          for i in $(seq 1 60); do
+            if docker exec fixforward-e2e-rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; then break; fi
+            if [ "$i" -eq 60 ]; then docker logs fixforward-e2e-rabbitmq; exit 1; fi
+            sleep 2
+          done
+          docker exec fixforward-e2e-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE notification_db'
 
-          $consumerReady = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            if ($notificationProcess.HasExited) { Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue; throw 'Notification Service exited during startup.' }
-            try {
-              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F/fixforward.notification-service.repair-job-status" -TimeoutSec 5
-              if ([int]$queueInfo.consumers -gt 0) { $consumerReady = $true; break }
-            } catch { }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $consumerReady) {
-            try {
-              $queueInfo = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F/fixforward.notification-service.repair-job-status" -TimeoutSec 5
-              Write-Host ($queueInfo | ConvertTo-Json -Depth 8)
-            } catch { Write-Host "RabbitMQ queue diagnostics failed: $($_.Exception.Message)" }
-            Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
-            throw 'Notification repair-job queue has no active RabbitMQ consumer.'
-          }
-          Write-Host 'Notification consumer is registered and remains in this E2E step process scope.'
-          Start-Transcript -Path 'logs/e2e-transcript.log' -Append
-          $process = Start-Process -FilePath java -ArgumentList @('-jar', 'booking/target/booking-job-service-0.0.1-SNAPSHOT.jar') -PassThru -RedirectStandardOutput 'logs/booking.log' -RedirectStandardError 'logs/booking-error.log'
-          Set-Content -Path booking.pid -Value $process.Id
-
-          $bookingReady = $false
-          for ($i = 0; $i -lt 90; $i++) {
-            if ($process.HasExited) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service exited during startup.' }
-            try {
-              $tcp = [System.Net.Sockets.TcpClient]::new()
-              $connect = $tcp.BeginConnect('localhost', 8086, $null, $null)
-              $bookingReady = $connect.AsyncWaitHandle.WaitOne(1000) -and $tcp.Connected
-              $tcp.Close()
-              if ($bookingReady) { break }
-            } catch { }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $bookingReady) { Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue; throw 'Booking Service did not open port 8086.' }
-
-          $customerId = [guid]::NewGuid().ToString()
-          $repairRequestId = [guid]::NewGuid().ToString()
-          $quotationId = [guid]::NewGuid().ToString()
-          $providerId = [guid]::NewGuid().ToString()
-          $technicianId = [guid]::NewGuid().ToString()
-          $bookingId = [guid]::NewGuid().ToString()
-          $repairJobId = [guid]::NewGuid().ToString()
-          # Booking creation is event-only; seed persisted fixture data for this downstream notification E2E.
-          $seedSql = @"
-          INSERT INTO bookings (
-            id, customer_id, repair_request_id, quotation_id, provider_id,
-            technician_id, status, created_at, updated_at
-          ) VALUES (
-            '$bookingId', '$customerId', '$repairRequestId', '$quotationId', '$providerId',
-            '$technicianId', 'BOOKING_CONFIRMED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-          );
-          INSERT INTO repair_jobs (id, booking_id, status, created_at, updated_at)
-          VALUES ('$repairJobId', '$bookingId', 'BOOKING_CONFIRMED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-          "@
-          docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -v ON_ERROR_STOP=1 -c $seedSql
-          if ($LASTEXITCODE -ne 0) { throw 'Could not seed the Booking and RepairJob fixture for the notification flow.' }
-
-          $statusBody = @{ status = 'TECHNICIAN_ASSIGNED' } | ConvertTo-Json
-          Invoke-RestMethod -Method Patch -Uri "http://localhost:8086/api/v1/repair-jobs/$repairJobId/status" -ContentType 'application/json' -Body $statusBody | Out-Null
-
-          $outboxRow = ''
-          for ($i = 0; $i -lt 30; $i++) {
-            $queryOutput = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -F '|' -c "SELECT event_id, COALESCE(published_at::text, 'PENDING'), publish_attempts, COALESCE(last_error, '') FROM outbox_events WHERE aggregate_id='$repairJobId' ORDER BY occurred_at DESC LIMIT 1"
-            $queryExitCode = $LASTEXITCODE
-            $outboxRow = ($queryOutput | Out-String).Trim()
-            if ($queryExitCode -ne 0) { throw 'Could not query Booking outbox_events table.' }
-            if ($outboxRow) { break }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $outboxRow) {
-            $allRows = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -c "SELECT event_id, aggregate_id, published_at, publish_attempts, last_error FROM outbox_events ORDER BY occurred_at DESC LIMIT 10"
-            Write-Host "No outbox row matched repairJobId=$repairJobId. Recent rows:"
-            Write-Host ($allRows | Out-String)
-            Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
-            throw "No outbox event was created for repair job $repairJobId."
-          }
-
-          # Capture the event ID once, then allow the scheduled outbox relay time to publish it.
-          # A newly committed row can legitimately be observed before the next scheduler poll.
-          $eventId = ($outboxRow -split '\|', 4)[0]
-          $publishedOutboxRow = ''
-          for ($i = 0; $i -lt 60; $i++) {
-            $queryOutput = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -F '|' -c "SELECT COALESCE(published_at::text, 'PENDING'), publish_attempts, COALESCE(last_error, '') FROM outbox_events WHERE event_id='$eventId'"
-            $queryExitCode = $LASTEXITCODE
-            $publishedOutboxRow = ($queryOutput | Out-String).Trim()
-            if ($queryExitCode -ne 0) { throw "Could not query outbox publication state for event $eventId." }
-            if (-not $publishedOutboxRow) { throw "Outbox event $eventId disappeared before publication." }
-            $publicationParts = $publishedOutboxRow -split '\|', 3
-            if ($publicationParts[0] -ne 'PENDING') { break }
-            Start-Sleep -Seconds 1
-          }
-          Write-Host "Outbox publication state: $publishedOutboxRow"
-          Write-Host "Published outbox event details:"
-          $eventDetails = docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -F '|' -c "SELECT event_id, aggregate_id, routing_key, published_at, publish_attempts, payload FROM outbox_events WHERE event_id='$eventId'"
-          if ($LASTEXITCODE -ne 0) { throw "Could not read published event details for $eventId." }
-          Write-Host ($eventDetails | Out-String)
-          if (-not ($eventDetails -join '').Contains('repair-job.status-changed.v1')) {
-            throw "Outbox event $eventId does not contain the expected repair-job.status-changed.v1 route."
-          }
-          # Use the RabbitMQ management HTTP API for bounded diagnostics. rabbitmqctl
-          # can block on the Windows self-hosted runner even when AMQP is healthy.
-          Write-Host 'RabbitMQ queue and binding state immediately after publication:'
-          $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F" -TimeoutSec 10
-          $queueDiagnostics | Select-Object name,messages,messages_ready,messages_unacknowledged,consumers | Format-Table | Out-String | Write-Host
-          $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/bindings/%2F" -TimeoutSec 10
-          $bindingDiagnostics | Select-Object source,destination,destination_type,routing_key | Format-Table | Out-String | Write-Host
-          if (($publishedOutboxRow -split '\|', 3)[0] -eq 'PENDING') {
-            Get-Content logs/booking.log,logs/booking-error.log -ErrorAction SilentlyContinue
-            throw "Outbox event $eventId was not published within 60 seconds. attempts=$($publicationParts[1]); last_error=$($publicationParts[2])"
-          }
-
-          $notificationCount = '0'
-          for ($i = 0; $i -lt 30; $i++) {
-            $queryOutput = docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -Atc "SELECT count(*) FROM notifications WHERE source_event_id='$eventId' AND recipient_id='$customerId' AND correlation_id='$bookingId' AND recipient_type='CUSTOMER' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'"
-            $queryExitCode = $LASTEXITCODE
-            $notificationCount = ($queryOutput | Out-String).Trim()
-            if ($queryExitCode -ne 0) { throw 'Could not query Notification notifications table.' }
-            if ($notificationCount -eq '1') { break }
-            Start-Sleep -Seconds 1
-          }
-
-          if ($notificationCount -ne '1') {
-            Write-Host "Expected exactly one customer in-app notification for event $eventId; got $notificationCount"
-            Write-Host 'Notification rows matching this event:'
-            docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c "SELECT * FROM notifications WHERE source_event_id='$eventId'"
-            Write-Host 'RabbitMQ queue state (ready, unacknowledged, consumers), including dead-letter queue:'
-            try {
-              $queueDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/queues/%2F" -TimeoutSec 10
-              $queueDiagnostics | Select-Object name,messages,messages_ready,messages_unacknowledged,consumers | Format-Table | Out-String | Write-Host
-              Write-Host 'RabbitMQ bindings:'
-              $bindingDiagnostics = Invoke-RestMethod -Headers $rabbitHeaders -Uri "$rabbitManagementApi/bindings/%2F" -TimeoutSec 10
-              $bindingDiagnostics | Select-Object source,destination,destination_type,routing_key | Format-Table | Out-String | Write-Host
-            } catch { Write-Host "RabbitMQ management diagnostics failed: $($_.Exception.Message)" }
-            Write-Host 'Notification consumer logs:'
-            Get-Content logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
-            Write-Host 'Booking outbox payload and route:'
-            docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT event_id, routing_key, payload FROM outbox_events WHERE event_id='$eventId'"
-            Write-Host 'Booking outbox payload:'
-            docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c "SELECT payload FROM outbox_events WHERE event_id='$eventId'"
-            Get-Content logs/booking.log,logs/booking-error.log,logs/notification.log,logs/notification-error.log -ErrorAction SilentlyContinue
-            throw 'Booking-to-Notification cross-service assertion failed.'
-          }
-
-          Write-Host 'Cross-service E2E passed: Booking transition -> transactional outbox -> RabbitMQ -> Notification consumer -> one persisted customer notification.'
-          Write-Host "bookingId=$bookingId repairJobId=$repairJobId eventId=$eventId customerId=$customerId"
-          Stop-Transcript
-
-      - name: Upload service logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: booking-notification-e2e-logs
-          path: logs/
-          if-no-files-found: ignore
-          retention-days: 3
-
-      - name: Stop services and remove test containers
-        if: always()
-        shell: powershell
+      - name: Start Notification Service and verify RabbitMQ consumer
         run: |
-          foreach ($pidFile in @('booking.pid', 'notification.pid')) {
-            if (Test-Path $pidFile) {
-              $servicePid = [int](Get-Content $pidFile)
-              Stop-Process -Id $servicePid -Force -ErrorAction SilentlyContinue
-              Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
-            }
-          }
-          docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
+          set -euo pipefail
+          docker run -d --name fixforward-e2e-notification --network fixforward-e2e \
+            -p 127.0.0.1:18080:8080 \
+            -e DB_URL=jdbc:postgresql://fixforward-e2e-postgres:5432/notification_db \
+            -e DB_USERNAME=postgres -e DB_PASSWORD=postgres \
+            -e RABBITMQ_HOST=fixforward-e2e-rabbitmq -e RABBITMQ_PORT=5672 \
+            -e RABBITMQ_USERNAME=fixforward-e2e -e RABBITMQ_PASSWORD=fixforward-e2e-password \
+            -e RABBITMQ_LISTENER_AUTO_STARTUP=true \
+            -e CUSTOMER_JWT_JWKS_URI=http://localhost:8080/oauth2/jwks \
+            -e CUSTOMER_JWT_ISSUER=http://localhost:8080 \
+            -e CUSTOMER_JWT_AUDIENCE=fixforward-api \
+            fixforward/notification:e2e
+          ready=false
+          for i in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:18080/actuator/health/readiness >/dev/null; then ready=true; break; fi
+            if [ "$(docker inspect --format='{{.State.Running}}' fixforward-e2e-notification 2>/dev/null || true)" != "true" ]; then
+              docker logs fixforward-e2e-notification
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then docker logs fixforward-e2e-notification; exit 1; fi
+          consumer_ready=false
+          for i in $(seq 1 60); do
+            consumers="$(docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues -q name consumers 2>/dev/null || true)"
+            if printf '%s\n' "$consumers" | grep -E 'fixforward.notification-service.repair-job-status[[:space:]]+1' >/dev/null; then
+              consumer_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$consumer_ready" != true ]; then
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues name consumers || true
+            docker logs fixforward-e2e-notification
+            exit 1
+          fi
+
+      - name: Start Booking Service and verify Booking-to-Notification flow
+        run: |
+          set -euo pipefail
+          docker run -d --name fixforward-e2e-booking --network fixforward-e2e \
+            -p 127.0.0.1:18086:8086 \
+            -e DB_URL=jdbc:postgresql://fixforward-e2e-postgres:5432/booking_job_db \
+            -e DB_USERNAME=postgres -e DB_PASSWORD=postgres \
+            -e SPRING_FLYWAY_ENABLED=false \
+            -e SPRING_JPA_HIBERNATE_DDL_AUTO=create-drop \
+            -e RABBITMQ_HOST=fixforward-e2e-rabbitmq -e RABBITMQ_PORT=5672 \
+            -e RABBITMQ_USERNAME=fixforward-e2e -e RABBITMQ_PASSWORD=fixforward-e2e-password \
+            -e SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP=true \
+            -e OUTBOX_POLL_DELAY_MS=250 -e RABBITMQ_CONFIRM_TIMEOUT_MS=5000 \
+            fixforward/booking-job:e2e
+          ready=false
+          for i in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:18086/actuator/health >/dev/null; then ready=true; break; fi
+            if [ "$(docker inspect --format='{{.State.Running}}' fixforward-e2e-booking 2>/dev/null || true)" != "true" ]; then
+              docker logs fixforward-e2e-booking
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then docker logs fixforward-e2e-booking; exit 1; fi
+
+          CUSTOMER_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          REPAIR_REQUEST_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          QUOTATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          PROVIDER_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          TECHNICIAN_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          BOOKING_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          REPAIR_JOB_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -v ON_ERROR_STOP=1 -c "
+            INSERT INTO bookings (id, customer_id, repair_request_id, quotation_id, provider_id,
+              technician_id, status, created_at, updated_at)
+            VALUES ('$BOOKING_ID', '$CUSTOMER_ID', '$REPAIR_REQUEST_ID', '$QUOTATION_ID', '$PROVIDER_ID',
+              '$TECHNICIAN_ID', 'BOOKING_CONFIRMED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+            INSERT INTO repair_jobs (id, booking_id, status, created_at, updated_at)
+            VALUES ('$REPAIR_JOB_ID', '$BOOKING_ID', 'BOOKING_CONFIRMED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+          "
+
+          curl --fail --silent --show-error -X PATCH \
+            "http://127.0.0.1:18086/api/v1/repair-jobs/$REPAIR_JOB_ID/status" \
+            -H 'Content-Type: application/json' -d '{"status":"TECHNICIAN_ASSIGNED"}' >/dev/null
+
+          EVENT_ID=""
+          for i in $(seq 1 60); do
+            EVENT_ID="$(docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -At -c \
+              "SELECT event_id FROM outbox_events WHERE aggregate_id='$REPAIR_JOB_ID' AND published_at IS NOT NULL ORDER BY occurred_at DESC LIMIT 1" | tr -d '\r')"
+            if [ -n "$EVENT_ID" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$EVENT_ID" ]; then
+            docker exec fixforward-e2e-postgres psql -U postgres -d booking_job_db -c 'SELECT * FROM outbox_events ORDER BY occurred_at DESC LIMIT 10'
+            docker logs fixforward-e2e-booking
+            exit 1
+          fi
+
+          NOTIFICATION_COUNT=0
+          for i in $(seq 1 60); do
+            NOTIFICATION_COUNT="$(docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -At -c \
+              "SELECT count(*) FROM notifications WHERE source_event_id='$EVENT_ID' AND recipient_id='$CUSTOMER_ID' AND correlation_id='$BOOKING_ID' AND recipient_type='CUSTOMER' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'" | tr -d '\r')"
+            if [ "$NOTIFICATION_COUNT" = "1" ]; then break; fi
+            sleep 1
+          done
+          if [ "$NOTIFICATION_COUNT" != "1" ]; then
+            docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c 'SELECT * FROM notifications'
+            docker exec fixforward-e2e-rabbitmq rabbitmqctl list_queues name messages consumers || true
+            docker logs fixforward-e2e-notification
+            docker logs fixforward-e2e-booking
+            exit 1
+          fi
+          echo "PASS: Booking status transition -> transactional outbox -> RabbitMQ -> Notification consumer -> exactly one persisted in-app customer notification. eventId=$EVENT_ID"
+
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          docker logs fixforward-e2e-postgres || true
+          docker logs fixforward-e2e-rabbitmq || true
+          docker logs fixforward-e2e-notification || true
+          docker logs fixforward-e2e-booking || true
+
+      - name: Stop containers and network
+        if: always()
+        run: |
+          docker rm -f fixforward-e2e-booking fixforward-e2e-notification fixforward-e2e-rabbitmq fixforward-e2e-postgres || true
+          docker network rm fixforward-e2e || true
