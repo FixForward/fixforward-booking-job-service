@@ -31,6 +31,14 @@ public class RepairCompletionProductPassportListener {
         this.products = RestClient.builder().baseUrl(productUrl).build();
     }
 
+    RepairCompletionProductPassportListener(ObjectMapper mapper, BookingInternalTokenProvider tokens,
+            RestClient repairRequests, RestClient products) {
+        this.mapper = mapper;
+        this.tokens = tokens;
+        this.repairRequests = repairRequests;
+        this.products = products;
+    }
+
     @RabbitListener(queues = RabbitMqConfiguration.REPAIR_COMPLETION_QUEUE)
     public void consume(Message message) {
         final RepairCompletionEvent event;
