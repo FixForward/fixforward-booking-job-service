@@ -200,6 +200,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "appointmentDate": "%s",
@@ -224,6 +225,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "appointmentDate": "%s",
@@ -239,6 +241,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "appointmentDate": "%s",
@@ -252,6 +255,7 @@ class BookingJobServiceApplicationTests {
     void returnsNotFoundWhenSchedulingUnknownBooking() throws Exception {
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/appointment", UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "appointmentDate": "%s",
@@ -282,6 +286,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
@@ -303,6 +308,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("{}"))
                 .andExpect(status().isBadRequest());
     }
@@ -311,6 +317,7 @@ class BookingJobServiceApplicationTests {
     void returnsNotFoundWhenAssigningTechnicianToUnknownBooking() throws Exception {
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
@@ -355,6 +362,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
@@ -443,6 +451,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
@@ -479,6 +488,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
@@ -542,6 +552,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
@@ -717,6 +728,7 @@ class BookingJobServiceApplicationTests {
 
         mockMvc.perform(put("/api/v1/bookings/{bookingId}/technician", bookingId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer test-provider-token")
                         .content("""
                                 {
                                   "technicianId": "%s"
