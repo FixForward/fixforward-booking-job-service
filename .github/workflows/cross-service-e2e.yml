@@ -35,6 +35,43 @@ jobs:
           path: notification
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
 
+      - name: Ensure Docker Desktop Linux engine is running
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $engineReady = $false
+          & docker info --format '{{.ServerVersion}}' 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { $engineReady = $true }
+          if (-not $engineReady) {
+            $service = Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
+            if ($service -and $service.Status -ne 'Running') {
+              try { Start-Service -Name 'com.docker.service' -ErrorAction Stop } catch {
+                Write-Warning "Could not start Docker Desktop service automatically: $_"
+              }
+            }
+            $desktopCandidates = @(
+              "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe",
+              "$env:LOCALAPPDATA\Programs\Docker\Docker\Docker Desktop.exe"
+            )
+            $desktop = $desktopCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            Write-Host "Docker Desktop executable: $desktop"
+            if ($desktop) {
+              try { Start-Process -FilePath $desktop } catch {
+                Write-Warning "Could not launch Docker Desktop automatically: $_"
+              }
+            }
+            for ($attempt = 0; $attempt -lt 90; $attempt++) {
+              & docker info --format '{{.ServerVersion}}' 2>&1 | Out-Null
+              if ($LASTEXITCODE -eq 0) { $engineReady = $true; break }
+              Start-Sleep -Seconds 2
+            }
+          }
+          if (-not $engineReady) {
+            & docker context ls
+            throw 'Docker Desktop Linux engine is unavailable. Install Docker Desktop system-wide and ensure the runner account can access docker.exe, or run the GitHub runner interactively under the Docker-enabled account.'
+          }
+          docker version
+
       - name: Verify local toolchain and Docker engine
         shell: powershell
         run: |
@@ -50,7 +87,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path logs | Out-Null
           Remove-Item 'logs/*' -Force -ErrorAction SilentlyContinue
-          docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
+          if (Get-Command docker -ErrorAction SilentlyContinue) {
+            docker rm -f fixforward-e2e-rabbitmq fixforward-e2e-postgres 2>$null | Out-Null
+          } else {
+            Write-Host 'Docker CLI unavailable; container cleanup skipped.'
+          }
           $rabbitCookie = "fixforward-e2e-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
           docker run -d --name fixforward-e2e-rabbitmq -e HOME=/tmp -e "RABBITMQ_ERLANG_COOKIE=$rabbitCookie" -e RABBITMQ_DEFAULT_USER=fixforward-e2e -e RABBITMQ_DEFAULT_PASS=fixforward-e2e-password -p 127.0.0.1::5672 -p 127.0.0.1::15672 rabbitmq:4-management
           if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ container.' }
