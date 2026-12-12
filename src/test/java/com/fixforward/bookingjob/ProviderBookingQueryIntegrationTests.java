@@ -15,6 +15,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
+import java.time.LocalDate;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -71,6 +72,53 @@ class ProviderBookingQueryIntegrationTests {
                         .header("Authorization", "Bearer provider-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+
+    @Test
+    void providerCanScheduleOnlyItsOwnBooking() throws Exception {
+        UUID providerId = UUID.randomUUID();
+        when(providerIdentityClient.getProviderId("Bearer provider-token")).thenReturn(providerId);
+        Booking owned = createBooking(providerId);
+        Booking other = createBooking(UUID.randomUUID());
+        String body = "{\"appointmentDate\":\"" + LocalDate.now().plusDays(2)
+                + "\",\"timeSlot\":\"09:00-11:00\"}";
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/api/v1/bookings/" + owned.getId() + "/appointment")
+                        .header("Authorization", "Bearer provider-token")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/api/v1/bookings/" + other.getId() + "/appointment")
+                        .header("Authorization", "Bearer provider-token")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void providerCanAssignTechnicianOnlyToItsOwnBooking() throws Exception {
+        UUID providerId = UUID.randomUUID();
+        when(providerIdentityClient.getProviderId("Bearer provider-token")).thenReturn(providerId);
+        Booking other = createBooking(UUID.randomUUID());
+        String body = "{\"technicianId\":\"" + UUID.randomUUID() + "\"}";
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/api/v1/bookings/" + other.getId() + "/technician")
+                        .header("Authorization", "Bearer provider-token")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rejectsMissingProviderTokenWhenSchedulingAppointment() throws Exception {
+        Booking booking = createBooking(UUID.randomUUID());
+        String body = "{\"appointmentDate\":\"" + LocalDate.now().plusDays(2)
+                + "\",\"timeSlot\":\"09:00-11:00\"}";
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/api/v1/bookings/" + booking.getId() + "/appointment")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
     }
 
     private Booking createBooking(UUID providerId) {
