@@ -38,18 +38,8 @@ public class BookingController {
     @GetMapping("/provider")
     public List<ProviderBookingResponse> getProviderBookings(
             @RequestHeader(value = "Authorization", required = false) String authorizationHeader) {
-        if (authorizationHeader == null || authorizationHeader.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is missing");
-        }
-        try {
-            UUID providerId = providerIdentityClient.getProviderId(authorizationHeader);
-            return providerBookingQueryService.getProviderBookings(providerId);
-        } catch (IllegalArgumentException exception) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is invalid");
-        } catch (RestClientResponseException exception) {
-            throw new ResponseStatusException(exception.getStatusCode(),
-                    "Provider identity could not be verified by Provider Service");
-        }
+        UUID providerId = authenticatedProviderId(authorizationHeader);
+        return providerBookingQueryService.getProviderBookings(providerId);
     }
 
     /**
@@ -64,16 +54,34 @@ public class BookingController {
     @PutMapping("/{bookingId}/appointment")
     public ResponseEntity<AppointmentSchedulingResponse> scheduleAppointment(
             @PathVariable UUID bookingId,
+            @RequestHeader(value = "Authorization", required = false) String authorizationHeader,
             @Valid @RequestBody AppointmentSchedulingRequest request) {
-        Booking booking = bookingService.scheduleAppointment(bookingId, request);
+        UUID providerId = authenticatedProviderId(authorizationHeader);
+        Booking booking = bookingService.scheduleAppointment(bookingId, providerId, request);
         return ResponseEntity.ok(AppointmentSchedulingResponse.from(booking));
     }
 
     @PutMapping("/{bookingId}/technician")
     public ResponseEntity<TechnicianAssignmentResponse> assignTechnician(
             @PathVariable UUID bookingId,
+            @RequestHeader(value = "Authorization", required = false) String authorizationHeader,
             @Valid @RequestBody TechnicianAssignmentRequest request) {
-        Booking booking = bookingService.assignTechnician(bookingId, request);
+        UUID providerId = authenticatedProviderId(authorizationHeader);
+        Booking booking = bookingService.assignTechnician(bookingId, providerId, request);
         return ResponseEntity.ok(TechnicianAssignmentResponse.from(booking));
+    }
+
+    private UUID authenticatedProviderId(String authorizationHeader) {
+        if (authorizationHeader == null || authorizationHeader.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is missing");
+        }
+        try {
+            return providerIdentityClient.getProviderId(authorizationHeader);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated provider token is invalid");
+        } catch (RestClientResponseException exception) {
+            throw new ResponseStatusException(exception.getStatusCode(),
+                    "Provider identity could not be verified by Provider Service");
+        }
     }
 }
