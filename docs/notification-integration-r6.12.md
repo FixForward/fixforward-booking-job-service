@@ -16,17 +16,22 @@ The event contains:
 - `eventType` and `schemaVersion` — consumer contract validation
 - `occurredAt` — transition time
 - `repairJobId` and `bookingId` — aggregate references
+- `customerId` — authoritative customer recipient UUID from the persisted Booking owner reference
 - `previousStatus` and `newStatus` — committed status transition
 
 The producer writes the event to its transactional outbox in the same database transaction as the status and history updates. Consumers must treat delivery as at-least-once and deduplicate by `eventId`.
 
-## Integration gap identified before consumer implementation
+## Current recipient contract
 
-The current event does not contain a recipient identifier. The Notification Service does not own the Booking database and must not read it directly. A `bookingId` alone is therefore insufficient for the Notification Service to determine which customer should receive a progress notification without introducing a separate service API dependency.
+The producer implementation now includes `customerId` in the flat `RepairJobStatusChanged` v1 payload. The value is taken from the persisted Booking owner reference when the event is created; consumers must treat it as the customer recipient UUID and must not infer it from `bookingId` or `repairJobId`.
 
-The Booking entity already owns the `customerId` reference. The proposed producer-contract change is to include that customer identifier in the status event before the Notification consumer is implemented. This is a proposed schema decision, not yet an approved change: the joint event payload and versioning tasks (J2.5–J2.7 in the joint task list) must confirm the final schema and compatibility rule first.
+The event class and current Notification Service parser agree on the flat v1 field names, including `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `customerId`, `previousStatus` and `newStatus`. This updates the earlier integration-gap description below, which is retained only as historical context.
 
 No queue name, binding name, retry queue, dead-letter queue or consumer concurrency setting is prescribed here. Those are joint RabbitMQ decisions and Notification Service implementation details; they must not be guessed by the producer.
+
+## Historical integration gap (superseded)
+
+Earlier versions of this document described `customerId` as absent and proposed adding it. That gap is resolved in the current producer implementation and must not be used as the current contract.
 
 ## Consumer responsibilities for the Notification Service
 
