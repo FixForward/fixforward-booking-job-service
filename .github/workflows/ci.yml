@@ -33,26 +33,47 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Start Docker Desktop Linux engine
+      - name: Start or recover Docker Desktop Linux engine
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          docker info *> $null
-          if ($LASTEXITCODE -ne 0) {
-            $dockerDesktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-            if (-not (Test-Path $dockerDesktop)) {
-              throw "Docker Desktop is not installed at $dockerDesktop and the Docker engine is unavailable."
+          $dockerService = Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
+          if ($dockerService -and $dockerService.Status -ne 'Running') {
+            try { Start-Service -Name 'com.docker.service' } catch {
+              Write-Host "Docker service start delegated to Desktop process: $($_.Exception.Message)"
             }
-            Start-Process -FilePath $dockerDesktop
-            $engineReady = $false
-            for ($attempt = 0; $attempt -lt 90; $attempt++) {
-              docker info *> $null
-              if ($LASTEXITCODE -eq 0) { $engineReady = $true; break }
-              Start-Sleep -Seconds 2
+          }
+          $desktopCandidates = @(
+            (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Docker\Docker\Docker Desktop.exe')
+          )
+          $desktopPath = $desktopCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $desktopPath) { throw 'Docker Desktop executable was not found on this self-hosted runner.' }
+          if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
+            Start-Process -FilePath $desktopPath -ArgumentList '--minimized'
+          }
+          $contexts = docker context ls --format '{{.Name}}'
+          if ($LASTEXITCODE -ne 0) { throw 'Docker CLI cannot list contexts.' }
+          if ($contexts -contains 'desktop-linux') {
+            docker context use desktop-linux
+            if ($LASTEXITCODE -ne 0) { throw 'Could not select desktop-linux context.' }
+          }
+          $engineReady = $false
+          for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            try {
+              $dockerInfo = & docker info --format '{{.OSType}}' 2>$null
+              if ($LASTEXITCODE -eq 0 -and (($dockerInfo | Out-String).Trim() -eq 'linux')) {
+                $engineReady = $true
+                break
+              }
+            } catch {
+              Write-Host 'Docker daemon is not ready yet; retrying.'
             }
-            if (-not $engineReady) {
-              throw 'Docker Desktop did not start its Linux container engine within 180 seconds.'
-            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $engineReady) {
+            docker context ls
+            throw 'Docker Desktop Linux engine did not become ready within 180 seconds. Check WSL2 and runner user-session permissions.'
           }
           docker version
 
