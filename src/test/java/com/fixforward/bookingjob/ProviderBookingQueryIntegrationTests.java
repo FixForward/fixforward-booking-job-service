@@ -9,7 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ActiveProfiles;\nimport org.springframework.test.context.bean.override.mockito.MockitoBean;\nimport static org.mockito.Mockito.when;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
@@ -24,19 +24,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ProviderBookingQueryIntegrationTests {
     @Autowired MockMvc mockMvc;
     @Autowired BookingRepository bookingRepository;
-    @Autowired RepairJobRepository repairJobRepository;
+    @Autowired RepairJobRepository repairJobRepository;\n    @MockitoBean ProviderIdentityClient providerIdentityClient;
 
     @Test
     void returnsOnlyBookingsAndJobsForAuthenticatedProvider() throws Exception {
         UUID providerId = UUID.randomUUID();
-        UUID otherProviderId = UUID.randomUUID();
+        UUID otherProviderId = UUID.randomUUID();\n        when(providerIdentityClient.getProviderId("Bearer provider-token")).thenReturn(providerId);
         Booking owned = createBooking(providerId);
         RepairJob job = repairJobRepository.saveAndFlush(
                 RepairJob.create(owned, "BOOKING_CONFIRMED"));
         createBooking(otherProviderId);
 
         mockMvc.perform(get("/api/v1/bookings/provider")
-                        .header("X-Authenticated-Provider-Id", providerId.toString())
+                        .header("Authorization", "Bearer provider-token")
                         .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
