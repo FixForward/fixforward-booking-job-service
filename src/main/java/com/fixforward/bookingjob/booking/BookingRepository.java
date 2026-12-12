@@ -6,7 +6,9 @@ import java.util.UUID;
 
 public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
-    java.util.List<Booking> findAllByProviderIdOrderByCreatedAtDesc(UUID providerId);\n\n    boolean existsByQuotationId(UUID quotationId);
+    java.util.List<Booking> findAllByProviderIdOrderByCreatedAtDesc(UUID providerId);
+
+    boolean existsByQuotationId(UUID quotationId);
 
     java.util.Optional<Booking> findByQuotationId(UUID quotationId);
 }
