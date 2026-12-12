@@ -53,6 +53,8 @@ jobs:
             -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
             -e POSTGRES_DB=booking_job_db postgres:16
           docker run -d --name fixforward-e2e-rabbitmq --network fixforward-e2e \
+            -e HOME=/tmp \
+            -e RABBITMQ_ERLANG_COOKIE=fixforward-e2e-cookie \
             -e RABBITMQ_DEFAULT_USER=fixforward-e2e \
             -e RABBITMQ_DEFAULT_PASS=fixforward-e2e-password \
             rabbitmq:4-management
