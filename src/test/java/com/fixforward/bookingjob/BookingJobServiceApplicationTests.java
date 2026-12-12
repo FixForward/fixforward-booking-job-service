@@ -582,10 +582,12 @@ class BookingJobServiceApplicationTests {
         assertThat(outboxEvents).allSatisfy(event -> {
             assertThat(event.getPayload()).contains("\"eventId\":\"" + event.getEventId() + "\"");
             assertThat(event.getPayload()).contains("\"eventType\":\"RepairJobStatusChanged\"");
-            assertThat(event.getPayload()).contains("\"schemaVersion\":1");
+            assertThat(event.getPayload()).contains("\"schemaVersion\":2");
             assertThat(event.getPayload()).contains("\"repairJobId\":\"" + repairJobId + "\"");
             assertThat(event.getPayload()).contains("\"bookingId\":\"" + bookingId + "\"");
             assertThat(event.getPayload()).contains("\"customerId\":\"" + customerId + "\"");
+            assertThat(event.getPayload()).contains("\"providerId\":");
+            assertThat(event.getPayload()).contains("\"technicianId\":");
             assertThat(event.getPayload()).contains("\"previousStatus\":");
             assertThat(event.getPayload()).contains("\"newStatus\":");
             assertThat(event.getPublishedAt()).isNull();
