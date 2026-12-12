@@ -28,7 +28,7 @@ jobs:
 
       - name: Check out Notification Service consumer branch
         run: |
-          git clone --depth 1 --branch feature/R7-final-implementation \
+          git clone --depth 1 --branch feature/r7-recipient-contract-v2 \
             https://github.com/FixForward/fixforward-notification-service.git notification
 
       - name: Set up Java 21
@@ -182,7 +182,25 @@ jobs:
             docker logs fixforward-e2e-booking
             exit 1
           fi
-          echo "PASS: Booking status transition -> transactional outbox -> RabbitMQ -> Notification consumer -> exactly one persisted in-app customer notification. eventId=$EVENT_ID"
+
+          for RECIPIENT in "$PROVIDER_ID:PROVIDER" "$TECHNICIAN_ID:TECHNICIAN"; do
+            RECIPIENT_ID="${RECIPIENT%%:*}"
+            RECIPIENT_TYPE="${RECIPIENT##*:}"
+            RECIPIENT_COUNT=0
+            for i in $(seq 1 60); do
+              RECIPIENT_COUNT="$(docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -At -c \
+                "SELECT count(*) FROM notifications WHERE source_event_id='$EVENT_ID' AND recipient_id='$RECIPIENT_ID' AND correlation_id='$BOOKING_ID' AND recipient_type='$RECIPIENT_TYPE' AND notification_type='REPAIR_JOB_UPDATE' AND channel='IN_APP'" | tr -d '\\r')"
+              if [ "$RECIPIENT_COUNT" = "1" ]; then break; fi
+              sleep 1
+            done
+            if [ "$RECIPIENT_COUNT" != "1" ]; then
+              docker exec fixforward-e2e-postgres psql -U postgres -d notification_db -c 'SELECT * FROM notifications'
+              docker logs fixforward-e2e-notification
+              docker logs fixforward-e2e-booking
+              exit 1
+            fi
+          done
+          echo "PASS: Booking status transition -> v2 event with customer/provider/technician entity IDs -> RabbitMQ -> three deduplicated in-app recipient notifications. eventId=$EVENT_ID"
 
       - name: Collect diagnostics
         if: failure()
