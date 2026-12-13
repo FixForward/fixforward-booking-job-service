@@ -24,6 +24,21 @@ public class ProviderBookingQueryService {
         this.repairJobRepository = repairJobRepository;
     }
 
+    /** Returns only bookings owned by the authenticated customer identity. */
+    @Transactional(readOnly = true)
+    public List<CustomerBookingResponse> getCustomerBookings(UUID customerId) {
+        if (customerId == null) throw new IllegalArgumentException("customerId is required");
+        List<Booking> bookings = bookingRepository.findAllByCustomerIdOrderByCreatedAtDesc(customerId);
+        if (bookings.isEmpty()) return List.of();
+        List<UUID> bookingIds = bookings.stream().map(Booking::getId).toList();
+        Map<UUID, RepairJob> jobsByBookingId = repairJobRepository.findAllByBooking_IdIn(bookingIds).stream()
+                .collect(Collectors.toMap(job -> job.getBooking().getId(), Function.identity()));
+        return bookings.stream()
+                .map(booking -> CustomerBookingResponse.from(
+                        booking, jobsByBookingId.get(booking.getId())))
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public List<ProviderBookingResponse> getProviderBookings(UUID providerId) {
         if (providerId == null) throw new IllegalArgumentException("providerId is required");
