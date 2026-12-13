@@ -126,9 +126,7 @@ class ProviderBookingQueryIntegrationTests {
     @Test
     void returnsOnlyBookingsAndRepairProgressForAuthenticatedCustomer() throws Exception {
         UUID customerId = UUID.randomUUID();
-        Booking owned = createBooking(UUID.randomUUID());
-        owned.setCustomerId(customerId);
-        owned = bookingRepository.saveAndFlush(owned);
+        Booking owned = createBookingForCustomer(customerId);
         RepairJob job = repairJobRepository.saveAndFlush(
                 RepairJob.create(owned, "REPAIR_IN_PROGRESS"));
 
@@ -147,6 +145,16 @@ class ProviderBookingQueryIntegrationTests {
     void rejectsCustomerBookingQueryWithoutGatewayIdentityHeader() throws Exception {
         mockMvc.perform(get("/api/v1/bookings/customer"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    private Booking createBookingForCustomer(UUID customerId) {
+        Booking booking = Booking.create();
+        booking.setCustomerId(customerId);
+        booking.setRepairRequestId(UUID.randomUUID());
+        booking.setQuotationId(UUID.randomUUID());
+        booking.setProviderId(UUID.randomUUID());
+        booking.setStatus("BOOKING_CONFIRMED");
+        return bookingRepository.saveAndFlush(booking);
     }
 
     private Booking createBooking(UUID providerId) {
