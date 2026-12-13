@@ -42,6 +42,16 @@ public class BookingController {
         return providerBookingQueryService.getProviderBookings(providerId);
     }
 
+    /** Customer-owned bookings and current repair-job progress. The identity header is injected by Gateway. */
+    @GetMapping("/customer")
+    public List<CustomerBookingResponse> getCustomerBookings(
+            @RequestHeader(value = "X-Authenticated-Customer-Id", required = false) UUID customerId) {
+        if (customerId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated customer identity is missing");
+        }
+        return providerBookingQueryService.getCustomerBookings(customerId);
+    }
+
     /**
      * Booking creation is driven exclusively by the validated QuotationAccepted.v1 event.
      * Caller-supplied identifiers are not a trusted booking source.
