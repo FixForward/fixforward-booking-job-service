@@ -131,7 +131,6 @@ class ProviderBookingQueryIntegrationTests {
         owned = bookingRepository.saveAndFlush(owned);
         RepairJob job = repairJobRepository.saveAndFlush(
                 RepairJob.create(owned, "REPAIR_IN_PROGRESS"));
-        Booking otherCustomerBooking = createBooking(UUID.randomUUID());
 
         mockMvc.perform(get("/api/v1/bookings/customer")
                         .header("X-Authenticated-Customer-Id", customerId.toString())
