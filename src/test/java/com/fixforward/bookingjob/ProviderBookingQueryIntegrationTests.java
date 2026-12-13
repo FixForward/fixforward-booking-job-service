@@ -123,6 +123,40 @@ class ProviderBookingQueryIntegrationTests {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void returnsOnlyBookingsAndRepairProgressForAuthenticatedCustomer() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        Booking owned = createBookingForCustomer(customerId);
+        RepairJob job = repairJobRepository.saveAndFlush(
+                RepairJob.create(owned, "REPAIR_IN_PROGRESS"));
+
+        mockMvc.perform(get("/api/v1/bookings/customer")
+                        .header("X-Authenticated-Customer-Id", customerId.toString())
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].bookingId").value(owned.getId().toString()))
+                .andExpect(jsonPath("$[0].providerId").value(owned.getProviderId().toString()))
+                .andExpect(jsonPath("$[0].repairJob.repairJobId").value(job.getId().toString()))
+                .andExpect(jsonPath("$[0].repairJob.status").value("REPAIR_IN_PROGRESS"));
+    }
+
+    @Test
+    void rejectsCustomerBookingQueryWithoutGatewayIdentityHeader() throws Exception {
+        mockMvc.perform(get("/api/v1/bookings/customer"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private Booking createBookingForCustomer(UUID customerId) {
+        Booking booking = Booking.create();
+        booking.setCustomerId(customerId);
+        booking.setRepairRequestId(UUID.randomUUID());
+        booking.setQuotationId(UUID.randomUUID());
+        booking.setProviderId(UUID.randomUUID());
+        booking.setStatus("BOOKING_CONFIRMED");
+        return bookingRepository.saveAndFlush(booking);
+    }
+
     private Booking createBooking(UUID providerId) {
         Booking booking = Booking.create();
         booking.setCustomerId(UUID.randomUUID());
