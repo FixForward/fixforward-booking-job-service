@@ -231,17 +231,19 @@ Inspection records are technician-authored inputs. AI-assisted diagnosis and rep
 
 ## Repair job status events (R6.11)
 
-The service publishes the shared FixForward event `RepairJobStatusChanged` v1 whenever a valid repair-job status transition is committed.
+The service publishes the versioned shared event `RepairJobStatusChanged` whenever a valid repair-job status transition is committed.
 
 | Setting | Value |
 |---|---|
 | Exchange | `fixforward.events` (durable topic) |
-| Routing key | `repair-job.status-changed.v1` |
+| Routing key | `repair-job.status-changed.v1` (retained for route compatibility) |
 | Content type | `application/json` |
 | Event type | `RepairJobStatusChanged` |
-| Schema version | `1` |
+| Current payload schema | `2` |
 
-The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `customerId`, `previousStatus` and `newStatus`. `customerId` is copied from the Booking aggregate and identifies the sole recipient for the initial Notification Service integration. It is a UUID owned by the customer identity domain; no cross-service lookup is performed. The event ID is unique and is also used as the AMQP message ID so consumers can deduplicate redeliveries.
+The schema-v2 flat JSON payload contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `customerId`, optional `providerId` and `technicianId`, `previousStatus` and `newStatus`. The provider and technician values are Provider Service domain-entity UUIDs, not Identity user IDs. They are included only when assigned. Raw email addresses and phone numbers are never placed on the event bus.
+
+The Notification Service retains compatibility with schema v1 and parses schema v2. For v2 it creates recipient-specific in-app notifications for the customer and, when assigned, provider and technician. It resolves email destinations through authenticated, least-privilege Identity/Provider Service contact APIs and applies independent recipient/channel deduplication. Email delivery is enabled only when Notification Service SMTP configuration is supplied. A successful CI SMTP test proves the adapter works against its test SMTP server; it does not prove delivery through the production SMTP account.
 
 ### Transactional outbox
 
@@ -250,8 +252,6 @@ The status update, status-history row and outbox event are persisted in the same
 A scheduled relay polls unpublished rows and publishes persistent JSON messages to the shared topic exchange. Publisher confirms and mandatory routing are enabled: the relay marks a row published only after a positive broker acknowledgement and verifies that the routing key reached at least one queue. A failed or unroutable send leaves the row pending, records the attempt and error, and retries it on a later poll. The relay processes at most 100 events per poll. If the process stops after the broker accepts a message but before the row is marked published, the event can be delivered again; consumers must therefore be idempotent and deduplicate by `eventId`.
 
 The relay interval is configurable with `OUTBOX_POLL_DELAY_MS` (default: 1000 ms). RabbitMQ connection settings use `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD`. The service declares the shared durable topic exchange; consuming services own their queues and bindings.
-
-The Notification Service owns a dedicated queue bound to this route. It persists one customer-only in-app `REPAIR_JOB_UPDATE` notification per event, deduplicating redeliveries by event ID. Provider, technician, admin and email notifications are outside this initial integration scope.
 
 ## Repair completion workflow (R6.14)
 
