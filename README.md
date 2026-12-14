@@ -239,9 +239,9 @@ The service publishes the shared FixForward event `RepairJobStatusChanged` v1 wh
 | Routing key | `repair-job.status-changed.v1` |
 | Content type | `application/json` |
 | Event type | `RepairJobStatusChanged` |
-| Schema version | `1` |
+| Schema version | `2` |
 
-The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `customerId`, `previousStatus` and `newStatus`. `customerId` is copied from the Booking aggregate and identifies the sole recipient for the initial Notification Service integration. It is a UUID owned by the customer identity domain; no cross-service lookup is performed. The event ID is unique and is also used as the AMQP message ID so consumers can deduplicate redeliveries.
+The JSON envelope contains `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `repairJobId`, `bookingId`, `customerId`, optional `providerId` and `technicianId`, `previousStatus` and `newStatus`. Schema v2 carries the persisted customer, provider and technician IDs so Notification Service can create recipient-specific notifications without a cross-service lookup. Consumers remain compatible with v1 customer-only messages. The event ID is unique and is also used as the AMQP message ID so consumers can deduplicate redeliveries.
 
 ### Transactional outbox
 
@@ -251,7 +251,7 @@ A scheduled relay polls unpublished rows and publishes persistent JSON messages 
 
 The relay interval is configurable with `OUTBOX_POLL_DELAY_MS` (default: 1000 ms). RabbitMQ connection settings use `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD`. The service declares the shared durable topic exchange; consuming services own their queues and bindings.
 
-The Notification Service owns a dedicated queue bound to this route. It persists one customer-only in-app `REPAIR_JOB_UPDATE` notification per event, deduplicating redeliveries by event ID. Provider, technician, admin and email notifications are outside this initial integration scope.
+The Notification Service owns its dedicated queue, retry policy and dead-letter queue. It persists deduplicated in-app `REPAIR_JOB_UPDATE` notifications for the customer and, when present in the v2 event, the provider and technician. The cross-service E2E workflow verifies a committed status transition reaches all three recipients.
 
 ## Repair completion workflow (R6.14)
 
@@ -269,7 +269,7 @@ The customer confirms completion with:
 
 The trusted API gateway must strip client-supplied `X-Authenticated-Customer-Id` headers and inject the verified customer UUID from the access token. The service checks it against the Booking's customer ID. The header is an identity propagation contract, not standalone authentication. Confirmation advances the job to `CUSTOMER_CONFIRMATION`, records customer/time/notes, appends status history and writes a second outbox event atomically. A repeated confirmation from the same customer is idempotent.
 
-The event route is `repair-job.completion.v1` on the shared `fixforward.events` exchange. It includes the repair-request reference and full completion data so downstream integrations can update service history. **Product Passport write-through is not yet claimed as complete:** the current accepted-quotation snapshot does not include a product ID, while Product Service's existing history API requires a customer-owned product ID and customer JWT. The downstream Repair Request/Product identity resolution and trusted service-to-service write contract must be completed before the Passport history is updated. See [R6.14 workflow and event contract](docs/repair-completion-workflow-r6.14.md).
+The event route is `repair-job.completion.v1` on the shared `fixforward.events` exchange. It includes the repair-request reference and full completion data so downstream integrations can update service history. The completion consumer resolves the canonical customer/product mapping through Repair Request Service using the `booking.product.read` scope, verifies the returned customer against the event, and writes an idempotent history reference through Product Service using `product.history.write`. The full Docker Compose profile enables this consumer; other deployments must provision the Booking client credentials and set `PRODUCT_PASSPORT_CONSUMER_ENABLED=true`. See [R6.14 workflow and event contract](docs/repair-completion-workflow-r6.14.md).
 
 
 ## Provider booking and job list (R9)
