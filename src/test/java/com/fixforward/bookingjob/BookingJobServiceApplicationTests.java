@@ -12,6 +12,7 @@ import com.fixforward.bookingjob.messaging.OutboxEvent;
 import com.fixforward.bookingjob.messaging.OutboxEventRepository;
 import com.fixforward.bookingjob.messaging.ProcessedQuotationEventRepository;
 import com.fixforward.bookingjob.messaging.QuotationAcceptedEventProcessor;
+import com.fixforward.bookingjob.messaging.RepairCompletionProductPassportListener;
 import com.fixforward.bookingjob.quotation.QuotationAcceptedEvent;
 import com.fixforward.bookingjob.quotation.QuotationAcceptedSnapshot;
 import com.fixforward.bookingjob.quotation.QuotationSnapshotClient;
@@ -41,7 +42,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "PRODUCT_PASSPORT_CONSUMER_ENABLED=true",
+        "spring.rabbitmq.listener.simple.auto-startup=false"
+})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class BookingJobServiceApplicationTests {
@@ -66,6 +70,7 @@ class BookingJobServiceApplicationTests {
 
     @Autowired private QuotationAcceptedEventProcessor quotationAcceptedEventProcessor;
     @Autowired private ProcessedQuotationEventRepository processedQuotationEventRepository;
+    @Autowired private RepairCompletionProductPassportListener repairCompletionProductPassportListener;
     @MockitoBean private QuotationSnapshotClient quotationSnapshotClient;
     @MockitoBean private ProviderIdentityClient providerIdentityClient;
     private static final UUID TEST_PROVIDER_ID = UUID.fromString("a73e7c5a-9bd5-4bd8-a6cc-1c1b2a7b9e10");
@@ -73,6 +78,11 @@ class BookingJobServiceApplicationTests {
     @BeforeEach
     void configureProviderIdentity() {
         when(providerIdentityClient.getProviderId("Bearer test-provider-token")).thenReturn(TEST_PROVIDER_ID);
+    }
+
+    @Test
+    void createsProductPassportListenerWhenEnabled() {
+        assertThat(repairCompletionProductPassportListener).isNotNull();
     }
 
     @Test
