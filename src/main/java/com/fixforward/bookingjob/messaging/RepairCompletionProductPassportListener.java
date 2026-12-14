@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
@@ -22,6 +23,7 @@ public class RepairCompletionProductPassportListener {
     private final RestClient repairRequests;
     private final RestClient products;
 
+    @Autowired
     public RepairCompletionProductPassportListener(ObjectMapper mapper, BookingInternalTokenProvider tokens,
             @Value("${booking.repair-request-service.base-url}") String repairRequestUrl,
             @Value("${booking.product-service.base-url}") String productUrl) {
