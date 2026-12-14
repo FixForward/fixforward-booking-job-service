@@ -41,7 +41,7 @@ Confirmation is accepted only after a completion report exists and while the job
 
 Both report submission and customer confirmation publish persistent JSON through the existing outbox to `fixforward.events`, routing key `repair-job.completion.v1`. The v1 event includes event ID/type, job/booking/repair-request/customer/provider/technician references, report content, itemised parts, repair cost/currency, warranty data and confirmation state. Consumers must deduplicate by `eventId`.
 
-The event carries `repairRequestId`, not a product ID: the accepted quotation snapshot currently contains no product ID. The Repair Request/Product integration must resolve the product reference before writing Product Service's customer-owned history reference. This service does not fabricate a product ID or claim that Product Passport has been updated. The completion event is the durable integration handoff.
+The event carries `repairRequestId`, not a product ID: the accepted quotation snapshot currently contains no product ID. The enabled completion consumer resolves the canonical mapping through Repair Request Service's internal `GET /internal/v1/repair-requests/{repairRequestId}/product-reference` endpoint using the `booking.product.read` scope. It rejects missing or mismatched request/customer references, then calls Product Service's internal history endpoint using the `product.history.write` scope. Product Service deduplicates history records by product, history type and repair-job reference. The full Docker Compose profile enables the consumer with `PRODUCT_PASSPORT_CONSUMER_ENABLED=true`; other deployments must configure the Booking OAuth2 credentials and enable the consumer explicitly.
 
 ## Validation and errors
 
