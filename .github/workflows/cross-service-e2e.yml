@@ -2,8 +2,7 @@ name: Booking to Notification Cross-Service E2E
 
 on:
   push:
-    branches:
-      - fix/r6-e2e-rabbitmq-auth-main
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,9 +25,9 @@ jobs:
         with:
           path: booking
 
-      - name: Check out Notification Service consumer branch
+      - name: Check out Notification Service
         run: |
-          git clone --depth 1 --branch feature/r7-recipient-contract-v2 \
+          git clone --depth 1 --branch main \
             https://github.com/FixForward/fixforward-notification-service.git notification
 
       - name: Set up Java 21
